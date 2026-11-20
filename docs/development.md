@@ -27,6 +27,9 @@ Windows (Python 3.12).
   go through the simulation's ledger rather than creating independent money.
 - `budget.py` owns allocation validation and calculations shared by the model
   and dashboard.
+- `fiscal.py` owns wealth tax collection, budget preparation after mandatory
+  debt service, UBI/pension/provider payments, and public investment execution.
+  The coordinator retains delegating entry points and annual ordering.
 - `ledger.py` owns deposit transfers, creation/destruction, and the bounded
   transaction journal. It has no simulation or policy dependency. The simulation
   books the matching reserves, debt, equity, and annual flows.
@@ -186,6 +189,29 @@ retains underwriting observations, origination/bank-wide capacity checks, and
 the batch lock; pure eligibility/rate calculations remain in `credit.py`.
 Direct servicing calls, like other sector workflows, require caller-side
 serialization.
+
+## Fiscal execution boundary
+
+`FiscalPolicy` operates on the coordinator's live treasury, budget allocations,
+expenditure totals, and resident payment observations. It does not cache a
+budget or keep a second set of accounts. `reset_flows()` delegates budget
+initialization, while `collect_taxes`, `prepare_budget`, and `pay_policies`
+retain their simulation entry points.
+
+Tax rates remain pure calculations in `economics.py`; actual cash collection
+is limited by resident deposits, with unpaid assessments reported separately.
+Negative net wealth is not taxed. Budget preparation first services sovereign
+debt, then applies the shared allocation rules to the remaining treasury cash.
+Unused pension funds and unallocated shares stay with government rather than
+implicitly funding another policy.
+
+The coordinator's investment phase invokes `fiscal.invest_public()` before
+private investment, preserving goods rationing and random draw order. Public
+spending records actual purchases and newly added capital; desired spending
+still contributes to nominal demand even when goods supply is insufficient.
+`buy_capital` remains the shared purchase/accounting operation, and sovereign
+funding stays in `SovereignDebtService`. As with the other sector components,
+direct fiscal calls require caller-side serialization.
 
 ## Reporting boundaries
 

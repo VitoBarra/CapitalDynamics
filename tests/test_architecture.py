@@ -23,6 +23,7 @@ POLICY_DEPENDENCIES = {
     "calibration": set(),
     "sovereign": {"accounts", "bonds", "validation"},
     "household_credit": {"accounts"},
+    "fiscal": {"accounts", "budget", "economics"},
 }
 
 

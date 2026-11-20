@@ -15,13 +15,14 @@ from typing import Any
 
 import numpy as np
 
-from capital_dynamics.budget import ALLOCATION_FIELDS, allocate
+from capital_dynamics.budget import ALLOCATION_FIELDS
 from capital_dynamics.bonds import Bond, bond_values
 from capital_dynamics import credit, reporting
 from capital_dynamics.accounts import BANK, GOV, HEALTH, PRODUCER
 from capital_dynamics.config import MonetaryConfig, validate_config
-from capital_dynamics.economics import age_dependent_birth_prob, mortality_probability, wealth_tax_rates
+from capital_dynamics.economics import age_dependent_birth_prob, mortality_probability
 from capital_dynamics.firms import FirmLoan, FirmMarket
+from capital_dynamics.fiscal import FiscalPolicy
 from capital_dynamics.education import EDUCATION, EducationSystem
 from capital_dynamics.energy import ENERGY, EnergySystem
 from capital_dynamics.ledger import DepositLedger
@@ -153,6 +154,7 @@ class MonetarySimulation:
         self.history = deque(maxlen=history_limit)
         self.household_credit = HouseholdLoanService(self)
         self.sovereign = SovereignDebtService(self)
+        self.fiscal = FiscalPolicy(self)
         self.market = FirmMarket(self)
         self.education = EducationSystem(self)
         self.energy = EnergySystem(self)
@@ -524,43 +526,13 @@ class MonetarySimulation:
         return self.sovereign.execute_default()
 
     def collect_taxes(self):
-        taxable = np.array([max(0, self.net_wealth(p)) for p in self.population])
-        rates = wealth_tax_rates(taxable, self.config)
-        self.flows["Minimum applied tax rate"] = float(rates.min()) if len(rates) else 0.0
-        self.flows["Maximum applied tax rate"] = float(rates.max()) if len(rates) else 0.0
-        due = sum(taxable * rates)
-        for person, wealth, rate in zip(self.population, taxable, rates):
-            paid = self.transfer(person.account, GOV, wealth * rate, "Net wealth tax")
-            person.tax_paid += paid
-            self.flows["Tax revenue"] += paid
-        self.flows["Unpaid wealth tax"] = max(0, due - self.flows["Tax revenue"])
-        self.flows["Effective wealth tax rate"] = self.flows["Tax revenue"] / float(taxable.sum()) if taxable.sum() else 0.0
+        return self.fiscal.collect_taxes()
 
     def prepare_budget(self):
-        self.service_bonds()
-        self.policy_budget = self.accounts[GOV]
-        self.budget_allocations = allocate(self.policy_budget, self.shares)
-        self.spent = {name: 0.0 for name in self.budget_allocations}
+        return self.fiscal.prepare_budget()
 
     def pay_policies(self):
-        for p in self.population:
-            p.ubi_received = self.transfer(GOV, p.account, self.budget_allocations["UBI"] / len(self.population), "UBI")
-            p.income_received += p.ubi_received
-            self.spent["UBI"] += p.ubi_received
-        retirees = [p for p in self.population if p.age >= self.config.retirement_age]
-        self.flows["Pension eligible"] = len(retirees)
-        self.flows["UBI per person"] = self.spent["UBI"] / len(self.population) if self.population else 0.0
-        target = self.config.pension_per_person * self.config.initial_money_per_person * (self.price if self.config.index_pensions else 1)
-        pensions = min(self.budget_allocations["Pensions"], len(retirees) * target)
-        for p in self.population:
-            p.pension_received = 0
-        for p in retirees:
-            p.pension_received = self.transfer(GOV, p.account, pensions / len(retirees), "Pension")
-            p.income_received += p.pension_received
-        self.spent["Pensions"] = pensions
-        self.flows["Pension shortfall"] = max(0, len(retirees) * target - pensions)
-        self.spent["Healthcare"] = self.transfer(GOV, HEALTH, self.budget_allocations["Healthcare"], "Public healthcare")
-        self.spent["Education"] = self.transfer(GOV, EDUCATION, self.budget_allocations["Education"], "Public education")
+        return self.fiscal.pay_policies()
 
     def buy_capital(self, account, nominal):
         paid, units = self.market.buy({account: nominal}, "Capital goods purchase")[account]
@@ -568,12 +540,7 @@ class MonetarySimulation:
         return units, paid
 
     def invest(self):
-        desired = self.budget_allocations["Public investment"]
-        units, paid = self.buy_capital(GOV, desired)
-        self.public_assets += units * self.config.base_eff
-        self.flows["Public capital added"] += units * self.config.base_eff
-        self.spent["Public investment"] = paid
-        self.nominal_demand += desired
+        self.fiscal.invest_public()
         # Pro-rata rationing of goods and credit avoids person-list order effects.
         adults = [p for p in self.population if 18 <= p.age < self.config.retirement_age]
         own = [self.accounts[p.account] * self.config.private_investment_fraction for p in adults]
@@ -777,9 +744,7 @@ class MonetarySimulation:
                   "Energy income", "Energy utilization", "Energy coverage", "Energy rationing",
                   "Energy shock active", "Energy-limited planned output", "Energy balance error", "Energy input balance error")
         self.flows = dict.fromkeys(names, 0.0)
-        self.policy_budget = 0.0
-        self.budget_allocations = allocate(0, self.shares)
-        self.spent = dict.fromkeys(self.budget_allocations, 0.0)
+        self.fiscal.reset_budget()
         self.output = self.inflation = self.nominal_demand = 0.0
 
     @_synchronized
