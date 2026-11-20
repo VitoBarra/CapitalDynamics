@@ -1,0 +1,137 @@
+"""Keep economic policy independent of presentation and concrete orchestration."""
+
+import ast
+from pathlib import Path
+import unittest
+
+
+PACKAGE = Path(__file__).resolve().parents[1] / "capital_dynamics"
+PRESENTATION = {
+    "budget_ui", "currency", "dashboard_charts", "help_text",
+    "monetary_ui", "ui_components",
+}
+FRAMEWORKS = {"streamlit", "altair", "pandas"}
+POLICY_DEPENDENCIES = {
+    "accounts": set(),
+    "validation": set(),
+    "budget": set(),
+    "bonds": set(),
+    "config": {"budget"},
+    "credit": {"config"},
+    "economics": set(),
+    "ledger": {"validation"},
+    "calibration": set(),
+}
+
+
+def runtime_imports(source: str) -> set[str]:
+    """Inspect imports without importing UI frameworks or starting the model."""
+    imports = set()
+
+    class Visitor(ast.NodeVisitor):
+        def visit_If(self, node):
+            type_checking = (
+                isinstance(node.test, ast.Name) and node.test.id == "TYPE_CHECKING"
+                or isinstance(node.test, ast.Attribute)
+                and isinstance(node.test.value, ast.Name)
+                and node.test.value.id == "typing"
+                and node.test.attr == "TYPE_CHECKING"
+            )
+            if type_checking:
+                for statement in node.orelse:
+                    self.visit(statement)
+            else:
+                self.generic_visit(node)
+
+        def visit_Import(self, node):
+            imports.update(alias.name for alias in node.names)
+
+        def visit_ImportFrom(self, node):
+            module = node.module or ""
+            if node.level:
+                module = f"capital_dynamics.{module}".rstrip(".")
+            if module == "capital_dynamics":
+                imports.update(f"{module}.{alias.name}" for alias in node.names)
+            else:
+                imports.add(module)
+
+    Visitor().visit(ast.parse(source))
+    return imports
+
+
+def package_dependencies(imports: set[str]) -> set[str]:
+    return {
+        module.split(".")[1]
+        for module in imports
+        if module.startswith("capital_dynamics.")
+    }
+
+
+class ImportInspectionTests(unittest.TestCase):
+    def test_type_only_imports_do_not_create_runtime_dependencies(self):
+        source = """
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    from capital_dynamics.monetary import MonetarySimulation
+else:
+    from capital_dynamics.config import MonetaryConfig
+"""
+        self.assertEqual(package_dependencies(runtime_imports(source)), {"config"})
+
+    def test_relative_and_package_imports_are_resolved(self):
+        source = """
+from . import reporting
+from .accounts import BANK
+from capital_dynamics import credit
+import capital_dynamics.bonds
+"""
+        self.assertEqual(package_dependencies(runtime_imports(source)),
+                         {"reporting", "accounts", "credit", "bonds"})
+
+    def test_imports_inside_functions_are_also_checked(self):
+        self.assertIn("streamlit", runtime_imports("def report():\n    import streamlit\n"))
+
+
+class ArchitectureTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.imports = {
+            path.stem: runtime_imports(path.read_text(encoding="utf-8"))
+            for path in PACKAGE.glob("*.py")
+            if path.stem != "__init__"
+        }
+        cls.graph = {name: package_dependencies(imports) for name, imports in cls.imports.items()}
+
+    def test_domain_modules_do_not_depend_on_ui_or_presentation_frameworks(self):
+        for name, imports in self.imports.items():
+            if name in PRESENTATION:
+                continue
+            with self.subTest(module=name):
+                self.assertFalse(self.graph[name] & PRESENTATION,
+                                 f"{name} imports presentation code")
+                roots = {module.split(".")[0] for module in imports}
+                self.assertFalse(roots & FRAMEWORKS,
+                                 f"{name} imports a presentation framework")
+
+    def test_policy_and_accounting_dependencies_remain_narrow(self):
+        for name, allowed in POLICY_DEPENDENCIES.items():
+            with self.subTest(module=name):
+                self.assertLessEqual(self.graph[name], allowed)
+
+    def test_package_has_no_runtime_import_cycles(self):
+        visited = set()
+        active = []
+
+        def visit(name):
+            if name in active:
+                self.fail("Runtime import cycle: " + " -> ".join([*active, name]))
+            if name in visited:
+                return
+            active.append(name)
+            for dependency in sorted(self.graph.get(name, ())):
+                visit(dependency)
+            active.pop()
+            visited.add(name)
+
+        for name in sorted(self.graph):
+            visit(name)

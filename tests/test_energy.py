@@ -149,7 +149,7 @@ class EnergyTests(unittest.TestCase):
 
     def test_queued_shock_has_exact_duration_and_recovers(self):
         sim = self.economy(energy_shock_duration=2, energy_shock_severity=.5)
-        sim.energy.shock_pending = True
+        sim.request_energy_shock()
         states = []
         for _ in range(3):
             sim.advance()
@@ -161,7 +161,7 @@ class EnergyTests(unittest.TestCase):
 
     def test_total_shock_does_not_destroy_deposits_or_productive_capital(self):
         sim = self.economy(energy_shock_severity=1)
-        sim.energy.shock_pending = True
+        sim.request_energy_shock()
         capital, money = sim.capacity, sim.broad_money
         sim.advance()
         self.assertEqual(sim.output, 0)
@@ -179,10 +179,10 @@ class EnergyTests(unittest.TestCase):
 
     def test_queued_shock_can_refresh_an_active_disruption(self):
         sim = self.economy()
-        sim.energy.shock_pending = True
+        sim.request_energy_shock()
         sim.advance()
         sim.update_policy(energy_shock_duration=3)
-        sim.energy.shock_pending = True
+        sim.request_energy_shock()
         sim.advance()
         self.assertEqual(sim.energy.shock_remaining, 2)
         self.assertEqual(len(sim.energy.events), 2)

@@ -159,6 +159,7 @@ def sync_monetary_controls():
             sync_widget_value(f"m_{name}", float(value * 100) if name in PERCENT else value)
     st.session_state.monetary_notices = {}
     st.session_state.sovereign_default_notice = None
+    st.session_state.energy_shock_notice = None
     sync_widget_value("m_confirm_sovereign_default", False)
 
 
@@ -178,7 +179,7 @@ def apply_monetary_policy(group):
     notices = st.session_state.setdefault("monetary_notices", {})
     try:
         changed = st.session_state.monetary_simulation.update_policy(**changes)
-    except (ValueError, TypeError) as error:
+    except (ValueError, TypeError, RuntimeError) as error:
         notices[group] = (False, str(error))
     else:
         notices[group] = (True, "Changes apply next year; existing loan and bond contracts keep their original terms."
@@ -225,30 +226,38 @@ def load_comparison():
     sync_monetary_controls()
     sync_monetary_initial_controls()
 
+def _apply_intervention(action, notice_key, *, pause=False):
+    """Handle model rejection consistently, including stale failed-run callbacks."""
+    try:
+        action()
+    except (ValueError, RuntimeError) as error:
+        st.session_state[notice_key] = str(error)
+        return
+    st.session_state[notice_key] = None
+    if pause:
+        st.session_state.monetary_running = False
+
+
 def queue_sovereign_default():
-    sim = st.session_state.monetary_simulation
     if not st.session_state.get("m_confirm_sovereign_default", False):
         return
-    try:
-        sim.request_government_default()
-    except ValueError as error:
-        st.session_state.sovereign_default_notice = str(error)
-        return
-    st.session_state.sovereign_default_notice = None
-    st.session_state.monetary_running = False
+    _apply_intervention(st.session_state.monetary_simulation.request_government_default,
+                        "sovereign_default_notice", pause=True)
 
 
 def cancel_sovereign_default():
-    st.session_state.monetary_simulation.sovereign_default_pending = False
+    _apply_intervention(st.session_state.monetary_simulation.cancel_government_default,
+                        "sovereign_default_notice")
 
 
 def queue_energy_shock():
-    st.session_state.monetary_simulation.energy.shock_pending = True
-    st.session_state.monetary_running = False
+    _apply_intervention(st.session_state.monetary_simulation.request_energy_shock,
+                        "energy_shock_notice", pause=True)
 
 
 def cancel_energy_shock():
-    st.session_state.monetary_simulation.energy.shock_pending = False
+    _apply_intervention(st.session_state.monetary_simulation.cancel_energy_shock,
+                        "energy_shock_notice")
 
 
 def sovereign_default_controls(sim):
@@ -391,6 +400,8 @@ def monetary_workspace():
                         if sim.energy.shock_pending:
                             st.button("Cancel queued energy shock", key="m_cancel_energy_shock", on_click=cancel_energy_shock,
                                       help="Remove the queued scenario shock before advancing. Already active shocks run for their remaining duration.")
+                        if st.session_state.get("energy_shock_notice"):
+                            st.error(st.session_state.energy_shock_notice)
             slots[name] = st.container()
     downloads = st.container()
 

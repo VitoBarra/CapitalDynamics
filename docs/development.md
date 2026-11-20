@@ -34,6 +34,9 @@ Windows (Python 3.12).
   immutable borrower observation and configuration, not the mutable simulation.
   The coordinator collects observations and retains bank-wide limits, contract
   creation, payments, defaults, and collateral liquidation.
+- `bonds.py` owns the bond contract and pure discounted valuation. The simulation
+  supplies the valuation year and market yield, retaining issuance, coupon
+  accrual, payments, and sovereign risk policy. `monetary.Bond` remains available.
 - `reporting.py` owns read-only history snapshots, sector balance sheets, resident
   exports, and living-standard statistics. `accounts.py` supplies shared
   institutional account names, re-exported from their original modules.
@@ -45,6 +48,31 @@ Windows (Python 3.12).
 Prefer extending the responsible module over adding unrelated behavior to the
 simulation coordinator. Avoid speculative abstractions: introduce interfaces
 when there is an actual alternative implementation to support.
+
+### Applying SOLID without unnecessary hierarchies
+
+- **Single responsibility:** keep policy calculations, deposit accounting,
+  orchestration, read-only projections, export schemas, and UI concerns in their
+  respective modules. A simulation change should not require presentation code.
+- **Open/closed:** extend the responsible sector or policy function instead of
+  adding unrelated branches to the coordinator. Preserve public entry points
+  when moving implementations.
+- **Liskov substitution:** preserve input/output contracts and accounting
+  invariants during refactors. Do not introduce inheritance solely for reuse;
+  there are currently no interchangeable simulation subclasses to maintain.
+- **Interface segregation:** pure credit policy consumes a frozen borrower
+  observation; bond valuation consumes only a contract, year, and yield.
+  Neither needs the full mutable simulation or a dashboard dependency.
+- **Dependency inversion:** economic policy and bookkeeping must not import
+  presentation frameworks or depend on the concrete simulation coordinator.
+  The coordinator supplies state to these independent calculations.
+
+`tests/test_architecture.py` enforces domain/presentation separation, narrow
+policy dependencies, and the absence of runtime import cycles using static
+import inspection. Type-checking-only annotations may refer back to model
+types without creating runtime dependencies. These tests run in the existing
+CI regression suite; they complement behavioral tests rather than claiming
+to prove every aspect of SOLID automatically.
 
 ## Changing configuration
 
@@ -92,6 +120,21 @@ create/reset the scenario instead. This is quarantine, not rollback; deposits,
 contracts, and random streams may already have advanced. Low-level accounting
 methods are not recovery APIs. The dashboard pauses playback, disables advancement,
 and avoids reporting partially updated accounts until reset.
+
+## Scenario interventions
+
+Use `request_government_default`, `cancel_government_default`,
+`request_energy_shock`, and `cancel_energy_shock` rather than assigning pending
+flags in integrations. These methods acquire the same lock as `advance`, wait
+for an active batch to finish, and reject failed economies before mutation.
+Repeated queue/cancel requests are idempotent; default requests still require
+outstanding government debt. Cancellation affects only queued interventions,
+not defaults already executed or energy shocks already active.
+
+Queueing does not consume randomness, move money, or advance time. The next
+annual step applies the intervention using the active policy. Streamlit callbacks
+handle rejection notices and playback state; those UI concerns stay outside
+the model.
 
 ## Reporting boundaries
 

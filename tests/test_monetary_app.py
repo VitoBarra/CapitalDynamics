@@ -18,8 +18,10 @@ class MonetaryAppTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 sim.step()
         app.session_state.monetary_running = True
-        app.run()
+        # A callback from the pre-failure UI must also handle quarantine cleanly.
+        app.button(key='m_apply_production').click().run()
         self.assertFalse(app.exception)
+        self.assertFalse(app.session_state.monetary_notices["production"][0])
         self.assertFalse(app.session_state.monetary_running)
         self.assertTrue(app.button(key='m_advance').disabled)
         self.assertTrue(any("partially updated" in error.value for error in app.error))

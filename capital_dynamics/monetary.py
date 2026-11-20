@@ -16,6 +16,7 @@ from typing import Any
 import numpy as np
 
 from capital_dynamics.budget import ALLOCATION_FIELDS, allocate
+from capital_dynamics.bonds import Bond, bond_values
 from capital_dynamics import credit, reporting
 from capital_dynamics.accounts import BANK, GOV, HEALTH, PRODUCER
 from capital_dynamics.config import MonetaryConfig, validate_config
@@ -108,17 +109,6 @@ class Loan:
     missed: int = 0
     arrears: float = 0.0
     risk_score: float = 0.0
-
-
-@dataclass
-class Bond:
-    holder: str
-    principal: float
-    rate: float
-    issued: int
-    maturity: int
-    arrears: float = 0.0
-    last_coupon_year: int = 0
 
 
 class MonetarySimulation:
@@ -315,18 +305,10 @@ class MonetarySimulation:
         return min(.5, self.config.sovereign_base_spread + self.config.sovereign_debt_sensitivity * ratio
                    + self.config.sovereign_arrears_sensitivity * arrears_share + self.reputation_spread)
 
-    def bond_values(self, bond, *, required_yield=None):
+    def bond_values(self, bond: Bond, *, required_yield: float | None = None) -> tuple[float, float]:
         """PV of remaining principal/coupons and separately carried coupon arrears."""
         rate = self.config.bond_rate + self.sovereign_spread() if required_yield is None else required_yield
-        years = max(1, bond.maturity - max(self.current_year, bond.issued))
-        discount = math.exp(-years * math.log1p(rate))
-        if abs(bond.rate - rate) < 1e-12:
-            principal_value = bond.principal
-        elif rate > 0:
-            principal_value = bond.principal * (bond.rate * (1 - discount) / rate + discount)
-        else:
-            principal_value = bond.principal * (1 + bond.rate * years)
-        return principal_value, bond.arrears / (1 + rate)
+        return bond_values(bond, year=self.current_year, required_yield=rate)
 
     def bond_market_value(self, bond):
         return sum(self.bond_values(bond))
@@ -676,10 +658,30 @@ class MonetarySimulation:
         self._pay_bonds(matured, principal=True)
         self.flows["Debt service shortfall"] = self.bond_obligations(year)
 
+    @_synchronized
     def request_government_default(self):
+        self._ensure_usable()
         if not self.bonds:
             raise ValueError("There is no outstanding government bond debt to cancel.")
         self.sovereign_default_pending = True
+
+    @_synchronized
+    def cancel_government_default(self):
+        """Cancel only a queued intervention, never an already executed default."""
+        self._ensure_usable()
+        self.sovereign_default_pending = False
+
+    @_synchronized
+    def request_energy_shock(self):
+        """Queue a supply disruption for the next year after any active batch."""
+        self._ensure_usable()
+        self.energy.shock_pending = True
+
+    @_synchronized
+    def cancel_energy_shock(self):
+        """Cancel a queued disruption without ending an active supply shock."""
+        self._ensure_usable()
+        self.energy.shock_pending = False
 
     def _execute_government_default(self):
         self.sovereign_default_pending = False
