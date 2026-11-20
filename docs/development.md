@@ -47,6 +47,9 @@ Windows (Python 3.12).
 - `household_credit.py` owns the household loan contract, repayment servicing,
   collateral liquidation, and residual write-offs/default recording. The
   simulation re-exports `Loan` and retains delegating servicing entry points.
+- `business_credit.py` owns the business loan contract, working-capital
+  origination, servicing, and residual debt resolution. `FirmLoan` remains
+  available from `firms` and `monetary` for compatibility.
 - `bonds.py` owns the bond contract and pure discounted valuation. The simulation
   supplies the valuation year and market yield; the sovereign service owns
   issuance, coupon accrual, payments, and risk policy. `monetary.Bond` remains available.
@@ -265,6 +268,27 @@ updates consume no randomness. Demographic mortality observations use the same
 pre-death cohort and actual coverage choices; they are not recomputed from
 survivors. Direct healthcare workflows require caller-side serialization, like
 the other sector components.
+
+## Business lending responsibility boundary
+
+`BusinessLoanService` operates on live firm contracts and existing deposit
+operations. Origination validates requests before state changes, requires an
+active profitable firm without troubled debt, and applies sales/exposure,
+stressed-profit, and bank-wide capacity limits before creating a matching loan
+and deposit. Existing contract terms do not change with policy updates.
+
+Servicing skips the issuance year and pays interest before principal. Firm
+failure remains a production-sector workflow: `FirmMarket.fail` liquidates
+inventory, calls the delegating `resolve_firm_debt` entry point, scraps unsold
+goods, and closes the firm. The lending component does not duplicate physical
+liquidation or firm-entry policy. Resolution collects available cash and journals
+residual principal/interest as non-cash losses, not deposit destruction.
+
+Failure resolves all of a firm's loans, so the servicing snapshot must skip
+contracts already removed by that workflow. Preserve this guard when changing
+servicing to avoid resolving the same firm twice. `originate_firm_loan`,
+`service_firm_loans`, and `resolve_firm_debt` remain compatible simulation entry
+points; direct calls require caller-side serialization.
 
 ## Reporting boundaries
 

@@ -21,7 +21,8 @@ from capital_dynamics import credit, reporting
 from capital_dynamics.accounts import BANK, GOV, HEALTH, PRODUCER
 from capital_dynamics.config import MonetaryConfig, validate_config
 from capital_dynamics.demography import DemographicSystem, initial_population
-from capital_dynamics.firms import FirmLoan, FirmMarket
+from capital_dynamics.business_credit import BusinessLoanService, FirmLoan
+from capital_dynamics.firms import FirmMarket
 from capital_dynamics.fiscal import FiscalPolicy
 from capital_dynamics.education import EDUCATION, EducationSystem
 from capital_dynamics.energy import ENERGY, EnergySystem
@@ -106,6 +107,7 @@ class MonetarySimulation:
         self.policy_changes = deque(maxlen=1000)
         self.history = deque(maxlen=history_limit)
         self.household_credit = HouseholdLoanService(self)
+        self.business_credit = BusinessLoanService(self)
         self.sovereign = SovereignDebtService(self)
         self.fiscal = FiscalPolicy(self)
         self.healthcare = HealthcareSystem(self)
@@ -363,67 +365,13 @@ class MonetarySimulation:
 
     def originate_firm_loan(self, firm, requested):
         """Working capital needs past sales and positive operating margin."""
-        validate_amount(requested, "Business loan requests")
-        loans = [x for x in self.firm_loans if x.borrower == firm.firm_id]
-        if (not self.config.business_lending or not firm.active or firm.last_profit <= 0
-                or any(x.missed or x.arrears > EPS for x in loans)):
-            return 0.0
-        outstanding = sum(x.principal + x.arrears for x in loans)
-        room = max(0, firm.last_sales * self.config.firm_credit_limit - outstanding)
-        rate = self.config.policy_rate + self.config.loan_spread
-        affordable = firm.last_profit * (1 - self.config.income_stress_fraction) / (
-            1 / self.config.firm_loan_term + rate + self.config.loan_rate_stress)
-        amount = min(requested, room, max(0, affordable - outstanding), self.credit_room())
-        if amount <= EPS:
-            return 0.0
-        term = self.config.firm_loan_term
-        self.ledger.credit(firm.account, amount, BANK,
-                           "Business loan creates deposit and debt", step=self.step_count + 1)
-        self.firm_loans.append(FirmLoan(firm.firm_id, amount, amount / term, rate,
-                                       self.step_count + 1, self.step_count + 1 + term))
-        self.flows["Business loans originated"] += amount
-        return amount
+        return self.business_credit.originate_firm_loan(firm, requested)
 
     def service_firm_loans(self):
-        year = self.step_count + 1
-        for loan in list(self.firm_loans):
-            if loan not in self.firm_loans:
-                continue
-            if loan.issued >= year:
-                continue
-            firm = self.market.firms[loan.borrower]
-            interest = loan.principal * loan.rate
-            loan.arrears += interest
-            self.flows["Business loan interest accrued"] += interest
-            paid = self.bank_payment(firm.account, loan.arrears, "Business loan interest")
-            loan.arrears -= paid
-            firm.interest += paid
-            self.flows["Business loan interest paid"] += paid
-            due = loan.principal if loan.maturity <= year else min(loan.installment, loan.principal)
-            principal = self.bank_payment(firm.account, due, "Business principal destroys deposits")
-            loan.principal -= principal
-            self.flows["Business principal repaid"] += principal
-            missed = loan.arrears > EPS or principal + EPS < due
-            loan.missed = loan.missed + 1 if missed else 0
-            if loan.principal + loan.arrears <= EPS:
-                self.firm_loans.remove(loan)
-            elif loan.missed >= self.config.default_after or loan.maturity <= year:
-                self.market.fail(firm)
-                # Failure resolves all this firm's loans in one operation.
+        return self.business_credit.service_firm_loans()
 
     def resolve_firm_debt(self, firm):
-        for loan in [x for x in self.firm_loans if x.borrower == firm.firm_id]:
-            paid = self.bank_payment(firm.account, loan.arrears, "Business liquidation interest")
-            loan.arrears -= paid
-            firm.interest += paid
-            self.flows["Business loan interest paid"] += paid
-            paid = self.bank_payment(firm.account, loan.principal, "Business liquidation principal")
-            loan.principal -= paid
-            self.flows["Business principal repaid"] += paid
-            self.flows["Business principal losses"] += loan.principal
-            self.flows["Business loan defaults"] += loan.principal + loan.arrears
-            self.log(firm.account, BANK, loan.principal + loan.arrears, "Business residual debt write-off (non-cash)")
-            self.firm_loans.remove(loan)
+        return self.business_credit.resolve_firm_debt(firm)
 
     def pay_loan(self, person, loan, principal_due):
         return self.household_credit.pay_loan(person, loan, principal_due)

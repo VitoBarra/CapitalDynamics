@@ -27,6 +27,7 @@ POLICY_DEPENDENCIES = {
     "residents": set(),
     "demography": {"accounts", "economics", "residents"},
     "healthcare": {"accounts", "economics"},
+    "business_credit": {"accounts", "validation"},
 }
 
 

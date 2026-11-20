@@ -10,6 +10,7 @@ import math
 import random
 
 from capital_dynamics.accounts import PRODUCER as HOLDING
+from capital_dynamics.business_credit import FirmLoan as FirmLoan
 from capital_dynamics.validation import validate_amount
 
 EPS = 1e-9
@@ -45,18 +46,6 @@ class Firm:
     @property
     def account(self):
         return f"Firm {self.firm_id}"
-
-
-@dataclass
-class FirmLoan:
-    borrower: int
-    principal: float
-    installment: float
-    rate: float
-    issued: int
-    maturity: int
-    arrears: float = 0.0
-    missed: int = 0
 
 
 class FirmMarket:
