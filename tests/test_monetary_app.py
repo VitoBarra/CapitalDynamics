@@ -319,6 +319,27 @@ class MonetaryAppTests(unittest.TestCase):
         self.assertFalse(app.exception)
         self.assertEqual(app.session_state.monetary_simulation.step_count, year + 1)
 
+    def test_batch_extinction_renders_and_can_reset(self):
+        app = self.app()
+        sim = app.session_state.monetary_simulation
+        sim.update_policy(death_base_prob=1, mortality_floor_fraction=1,
+                          healthcare_choice_mode="Public only", birth_prob_max=0)
+        app.number_input(key='m_years').set_value(100)
+        app.button(key='m_advance').click().run()
+        self.assertFalse(app.exception)
+        self.assertFalse(sim.population)
+        self.assertEqual(sim.step_count, 1)
+        self.assertTrue(any('extinct' in warning.value for warning in app.warning))
+        # Controls are constructed before the batch advances. The following
+        # rerun must also render the extinct state, with advancement disabled.
+        app.run()
+        self.assertFalse(app.exception)
+        self.assertTrue(app.button(key='m_advance').disabled)
+        app.button(key='m_reset').click().run()
+        self.assertFalse(app.exception)
+        self.assertEqual(app.session_state.monetary_simulation.step_count, 0)
+        self.assertTrue(app.session_state.monetary_simulation.population)
+
     def test_restored_charts_and_display_controls(self):
         app = self.app()
         titles = [s.value for s in app.subheader]

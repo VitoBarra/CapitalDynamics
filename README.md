@@ -56,6 +56,12 @@ The app contains one monetary model. There are no old-model adapters, session mi
 - **Reset monetary scenario:** restart using the active policies and original seed. A cap below initial money supply is rejected without discarding the current economy.
 - **Display:** adjust trend window, percentile groups, individual visibility/log scale, age bins and share/count units without resetting the economy.
 
+UI interactions wait for an active batch to finish before applying changes.
+Keep `runner.fastReruns = false` in `.streamlit/config.toml`: overlapping
+Streamlit runners must not read or modify a partially advanced economy.
+Restart the server after changing this setting. If an older run already crashed,
+reset the scenario before continuing; its state may be partially updated.
+
 Open section-local settings and select **Apply policy**. Changes affect the next year without resetting population, contracts, history or the random sequence. Existing loan and bond terms remain unchanged. Policy forms stay outside timed chart refreshes so live updates do not interrupt draft inputs.
 
 ## Dashboard and reporting

@@ -7,8 +7,10 @@ There is no physical cash, FX, deposit insurance, or automatic bank bailout.
 """
 from collections import deque
 from dataclasses import dataclass, fields, replace
+from functools import wraps
 import math
 import random
+from threading import RLock
 from typing import Any
 
 import numpy as np
@@ -23,6 +25,15 @@ from capital_dynamics.energy import ENERGY, EnergySystem
 
 EPS = 1e-9
 GOV, PRODUCER, HEALTH, BANK = "Government", "Production", "Healthcare", "Bank"
+
+
+def _synchronized(method):
+    """Keep annual mutations atomic when callers share an economy."""
+    @wraps(method)
+    def locked(self, *args, **kwargs):
+        with self._lock:
+            return method(self, *args, **kwargs)
+    return locked
 
 
 @dataclass
@@ -94,6 +105,7 @@ class Bond:
 
 class MonetarySimulation:
     def __init__(self, config=None, seed=42, history_limit=10000):
+        self._lock = RLock()
         self.config = MonetaryConfig() if config is None else config
         validate_config(self.config)
         self.initial_config = self.config
@@ -957,6 +969,7 @@ class MonetarySimulation:
         self.spent = dict.fromkeys(self.budget_allocations, 0.0)
         self.output = self.inflation = self.nominal_demand = 0.0
 
+    @_synchronized
     def update_policy(self, **changes):
         known = {f.name for f in fields(MonetaryConfig)}
         initial = {"pop_size", "initial_money_per_person", "initial_capacity", "initial_producer_money", "initial_bank_capital",
@@ -979,6 +992,7 @@ class MonetarySimulation:
             self.policy_changes.append({"Effective step": self.step_count + 1, "Changes": changed})
         return bool(changed)
 
+    @_synchronized
     def step(self):
         if not self.population:
             return False
@@ -1052,6 +1066,7 @@ class MonetarySimulation:
         self.record()
         return True
 
+    @_synchronized
     def advance(self, steps=1):
         for _ in range(steps):
             if not self.step():

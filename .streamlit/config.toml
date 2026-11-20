@@ -1,3 +1,8 @@
+[runner]
+# The economy is mutable session state. Wait for the current run before
+# processing another interaction, including callbacks and dashboard reads.
+fastReruns = false
+
 [theme]
 font = "sans serif"
 baseFontSize = 16

@@ -9,6 +9,36 @@ from capital_dynamics.monetary import GOV, PRODUCER, MonetaryConfig, MonetarySim
 
 
 class ModelValidationTests(unittest.TestCase):
+    def test_resident_accounts_survive_demographics_and_boundary_policies(self):
+        rng = random.Random(20261120)
+        for seed in range(12):
+            config = MonetaryConfig(
+                pop_size=6, birth_prob_max=.05, death_base_prob=.02,
+                productivity=rng.choice([0, .1, 2, 100]),
+                wage_fraction=rng.choice([0, .5, 1]),
+                initial_capacity=rng.choice([0, 20, 200]),
+                initial_producer_money=rng.choice([0, 10, 100]),
+                lending_enabled=True, business_lending=True, government_borrowing=True,
+                monetary_financing=True, issuance_per_step=2,
+                energy_supply=rng.choice([0, 5, 100]),
+                energy_intensity=rng.choice([0, .25, 10]),
+                capital_ratio=rng.choice([0, .1, 1]),
+                reserve_ratio=rng.choice([0, .1, 1]))
+            sim = MonetarySimulation(config, seed=seed)
+            for _ in range(30):
+                if not sim.step():
+                    break
+                with self.subTest(seed=seed, year=sim.step_count):
+                    self.assertEqual(
+                        {p.account for p in sim.population},
+                        {account for account in sim.accounts if account.startswith("Person ")})
+                    self.assertTrue(all(math.isfinite(value) and value >= -1e-8
+                                        for value in sim.accounts.values()))
+                    for key in ("Money balance error", "Government balance error",
+                                "Government debt balance error", "Inventory balance error",
+                                "Energy balance error", "Energy input balance error"):
+                        self.assertAlmostEqual(sim.flows[key], 0, places=7)
+
     def test_bond_collateral_funds_annual_private_investment(self):
         config = MonetaryConfig(pop_size=1, initial_capacity=0, lending_enabled=True,
             private_investment_fraction=0, investment_budget_fraction=0, investment_risk=0)
