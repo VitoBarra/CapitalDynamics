@@ -8,8 +8,9 @@ from dataclasses import asdict, dataclass
 import math
 import random
 
+from capital_dynamics.accounts import PRODUCER as HOLDING
+
 EPS = 1e-9
-HOLDING = "Production"
 
 
 @dataclass

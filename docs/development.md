@@ -23,6 +23,9 @@ tests. No separate test runner is required.
 - `ledger.py` owns deposit transfers, creation/destruction, and the bounded
   transaction journal. It has no simulation or policy dependency. The simulation
   books the matching reserves, debt, equity, and annual flows.
+- `reporting.py` owns read-only history snapshots, sector balance sheets, resident
+  exports, and living-standard statistics. `accounts.py` supplies shared
+  institutional account names, re-exported from their original modules.
 - UI modules render and collect inputs; economic calculations belong in the
   model modules so they can be tested without a running dashboard.
 
@@ -68,3 +71,20 @@ Loan eligibility, money caps, reserves, debt contracts, and annual flow totals
 remain simulation responsibilities, not ledger policy. Preserve the simulation's
 batch lock when changing these multi-operation workflows; a journal entry alone
 does not make a whole year transactional or provide rollback after a failed run.
+
+## Reporting boundaries
+
+Reports return fresh dictionaries without changing economic state, recording
+transactions, or consuming random draws. `reporting.snapshot(sim)` builds an
+observation; `sim.record()` is the explicit history-write boundary.
+`sim.balance_sheets()`, `sim.person_rows()`, and `sim.living_standards()` remain
+compatible entry points for the dashboard and existing callers.
+
+Living-standard statistics accept just a population and trade price. Evaluate
+them before demographics and keep the results in the year's flows: recomputing
+from survivors would change the observation cohort. Likewise, retain `None`
+for missing ratios and for conventional Gini with negative net wealth instead
+of substituting artificial zeros.
+
+Reporting does not acquire a simulation lock or promise a concurrent snapshot.
+Call it between mutations, or under the simulation's existing batch lock.

@@ -8,7 +8,8 @@ from collections import deque
 import math
 import random
 
-ENERGY = "Energy"
+from capital_dynamics.accounts import ENERGY
+
 EPS = 1e-9
 
 

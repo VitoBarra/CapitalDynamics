@@ -3,7 +3,8 @@ from collections import deque
 import math
 import random
 
-EDUCATION = "Education"
+from capital_dynamics.accounts import EDUCATION
+
 TEACHER = -1  # Firm identifiers are non-negative.
 EPS = 1e-9
 

@@ -16,16 +16,16 @@ from typing import Any
 import numpy as np
 
 from capital_dynamics.budget import ALLOCATION_FIELDS, allocate
-from capital_dynamics.calibration import RELATIVE_LOW_INCOME_FRACTION
+from capital_dynamics import reporting
+from capital_dynamics.accounts import BANK, GOV, HEALTH, PRODUCER
 from capital_dynamics.config import MonetaryConfig, validate_config
-from capital_dynamics.economics import age_dependent_birth_prob, gini_coefficient, mortality_probability, wealth_tax_rates
+from capital_dynamics.economics import age_dependent_birth_prob, mortality_probability, wealth_tax_rates
 from capital_dynamics.firms import FirmLoan, FirmMarket
 from capital_dynamics.education import EDUCATION, EducationSystem
 from capital_dynamics.energy import ENERGY, EnergySystem
 from capital_dynamics.ledger import DepositLedger
 
 EPS = 1e-9
-GOV, PRODUCER, HEALTH, BANK = "Government", "Production", "Healthcare", "Bank"
 
 
 def _synchronized(method):
@@ -855,35 +855,8 @@ class MonetarySimulation:
                 else self.death_probability(person.age))
 
     def living_standards(self, *, observed=True):
-        """Annual personal cash-flow proxies, frozen before deaths and births.
-
-        Loans, principal repayments, asset sales, inheritances and revaluations
-        are not income. There is no household pooling/equivalence scale.
-        """
-        names = ("Median disposable income", "Median real disposable income",
-                 "Relative low-income share", "Low-income threshold", "Non-positive income share",
-                 "Consumption per person", "Real consumption per person", "Pension replacement ratio")
-        if not observed or not self.population:
-            return {**dict.fromkeys(names, None), "Income observation population": 0}
-        incomes = [p.income_received - p.tax_paid - p.interest_paid for p in self.population]
-        median = float(np.median(incomes))
-        threshold = RELATIVE_LOW_INCOME_FRACTION * median if median > 0 else None
-        pension_cohort = [p.pension_received for p in self.population if 65 <= p.age <= 74]
-        wage_cohort = [p.income for p in self.population if 50 <= p.age <= 59 and p.income > 0]
-        replacement = float(np.median(pension_cohort) / np.median(wage_cohort)) if pension_cohort and wage_cohort else None
-        count = len(self.population)
-        consumption = sum(p.consumption_paid for p in self.population) / count
-        return {
-            "Median disposable income": median,
-            "Median real disposable income": median / self.trade_price,
-            "Relative low-income share": sum(income < threshold for income in incomes) / count if threshold is not None else None,
-            "Low-income threshold": threshold,
-            "Non-positive income share": sum(income <= 0 for income in incomes) / count,
-            "Consumption per person": consumption,
-            "Real consumption per person": sum(p.consumption_units for p in self.population) / count,
-            "Pension replacement ratio": replacement,
-            "Income observation population": count,
-        }
+        """Cash-flow observations, evaluated before deaths and births."""
+        return reporting.living_standards(self.population, self.trade_price, observed=observed)
 
     def settle_estates(self, dead_ids):
         survivors = [p for p in self.population if p.person_id not in dead_ids]
@@ -1072,86 +1045,13 @@ class MonetarySimulation:
                 break
 
     def balance_sheets(self):
-        household_assets = sum(self.accounts[p.account] + p.assets * self.price + self.bond_assets(p) for p in self.population)
-        household_debt = sum(self.debt(p) for p in self.population)
-        required_yield = self.config.bond_rate + self.sovereign_spread()
-        producer_bonds = sum(sum(self.bond_values(b, required_yield=required_yield))
-                             for b in self.bonds if b.holder == PRODUCER)
-        bank_assets = self.reserves + sum(x.principal + x.arrears for x in self.bank_loans) + sum(
-            sum(self.bond_values(b, required_yield=required_yield)) for b in self.bonds if b.holder == BANK)
-        rows = [("Households", household_assets, household_debt),
-                 (GOV, self.accounts[GOV] + self.public_assets * self.price, self.government_market_debt),
-                 (PRODUCER, self.accounts[PRODUCER] + producer_bonds + self.producer_assets * self.price, 0), (HEALTH, self.accounts[HEALTH], 0),
-                 (EDUCATION, self.accounts[EDUCATION], 0),
-                 (ENERGY, self.accounts[ENERGY], 0),
-                 (BANK, bank_assets, self.broad_money), ("Monetary authority", 0, self.reserves)]
-        rows.extend((f.account, self.accounts[f.account] + f.inventory * f.price,
-                     sum(x.principal + x.arrears for x in self.firm_loans if x.borrower == f.firm_id))
-                    for f in self.market.firms)
-        return [{"Sector": name, "Assets": assets, "Liabilities": liabilities, "Net worth": assets - liabilities}
-                for name, assets, liabilities in rows]
+        return reporting.balance_sheets(self)
 
     def person_rows(self):
-        return [{"Person": p.person_id, "Age": p.age, "Parent": p.parent_id,
-                  "Employer": p.employer, "Employed": p.employer is not None,
-                  "Goods consumed": p.consumption_units,
-                  "Skill": p.skill, "Technology familiarity": p.technology_skill, "School years": p.school_years,
-                  "Work experience": p.work_experience,
-                  "Education track": p.education_track, "University progress": p.university_progress,
-                  "University completed": p.university_completed, "Training progress": p.training_progress,
-                  "Employment sector": "Education" if p.education_teacher else ("Goods" if p.employer is not None else "None"),
-                 "Money": self.accounts[p.account], "Real productive assets": p.assets,
-                  "Bonds": self.bond_assets(p), "Debt": self.debt(p), "Net wealth": self.net_wealth(p),
-                  "Bond face value": sum(b.principal for b in self.bonds if b.holder == p.account),
-                  "Bond interest arrears": sum(b.arrears for b in self.bonds if b.holder == p.account),
-                 "Real net wealth": self.net_wealth(p) / self.price,
-                 "UBI": p.ubi_received, "Pension": p.pension_received, "Healthcare": p.healthcare_choice,
-                  "Wages": p.income, "Health preference": p.healthcare_preference,
-                  "Disposable income": p.last_disposable_income if p.income_observed else None,
-                  "Income received": p.income_received, "Wealth tax paid": p.tax_paid, "Loan interest paid": p.interest_paid,
-                  "Consumption": p.consumption_paid, "Verified repayment income": self.verified_income(p),
-                  "Borrower risk score": self.borrower_risk(p), "Default count": p.default_count,
-                  "Private premium": p.healthcare_premium, "Death probability": self.individual_death_probability(p)}
-                for p in self.population]
+        return reporting.person_rows(self)
 
     def record(self):
-        wealth = [self.net_wealth(p) for p in self.population]
-        output_value = self.reference_nominal_output if self.step_count else 0.0
-        supply_value = self.flows["Goods supply value"]
-        total_sales = sum(f.sales for f in self.market.active)
-        concentration = sum((f.sales / total_sales) ** 2 for f in self.market.active) if total_sales > EPS else None
-        # Conventional Gini is not bounded with negative net wealth; report it
-        # only for non-negative distributions rather than silently clipping debt.
-        gini = gini_coefficient(np.array(wealth)) if all(x >= 0 for x in wealth) else None
-        self.history.append({"Step": self.step_count, "Population": len(self.population), "Net wealth": sum(wealth),
-            "Real net wealth": sum(wealth) / self.price, "Productive capacity": self.capacity, "Output": self.output,
-            "Worker productivity": self.effective_productivity, "Technology index": self.technology_index,
-            "Technology breakthroughs": self.technology_breakthroughs,
-            "Active firms": len(self.market.active), "Inventory value": self.market.inventory_value,
-            "Market concentration": concentration,
-            "Adopted worker productivity": (sum(self.config.productivity * f.productivity_factor * f.technology
-                                               for f in self.market.active) / len(self.market.active)
-                                            if self.market.active else 0.0),
-            "Price level": self.price, "Inflation": self.inflation, "Base money": self.reserves, "Broad money": self.broad_money,
-            "Desired goods spending": self.nominal_demand, "Output at trade prices": output_value,
-            "Goods demand coverage": self.nominal_demand / supply_value if supply_value > EPS else None,
-            "Unsold goods": self.goods_remaining,
-            "Government money": self.accounts[GOV], "Government debt": self.government_debt,
-            "Education sector money": self.accounts[EDUCATION],
-            "Energy sector money": self.accounts[ENERGY], "Energy price": self.energy.price,
-            "Government market debt": self.government_market_debt, "Government arrears": self.government_arrears,
-            "Sovereign spread": self.sovereign_spread(), "New bond yield": self.config.bond_rate + self.sovereign_spread(),
-            "Sovereign defaults": self.sovereign_default_count, "Sovereign market access": self.sovereign_market_access,
-            "Sovereign reputation penalty": self.reputation_spread,
-            "Average bond price": (self.government_market_debt / self.government_debt if self.government_debt > EPS else None),
-            "Bank equity": self.bank_equity, "Prudential bank equity": self.prudential_equity,
-            "Unpaid loan interest": self.unpaid_interest,
-            "Outstanding loans": sum(x.principal + x.arrears for x in self.loans),
-            "Business loans": sum(x.principal + x.arrears for x in self.firm_loans),
-            "Gini": gini, "Policy budget": self.policy_budget, "Healthcare sector money": self.accounts[HEALTH],
-            **{f"{k} spent": v for k, v in self.spent.items()},
-            **{f"{name} allocation fraction": share for name, share in zip(self.budget_allocations, self.shares)},
-            **{f"{k} allocated": v for k, v in self.budget_allocations.items()}, **self.flows})
+        self.history.append(reporting.snapshot(self))
 
 
 def comparison_config(name):
