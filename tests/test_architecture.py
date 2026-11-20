@@ -21,6 +21,7 @@ POLICY_DEPENDENCIES = {
     "economics": set(),
     "ledger": {"validation"},
     "calibration": set(),
+    "sovereign": {"accounts", "bonds", "validation"},
 }
 
 

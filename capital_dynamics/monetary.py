@@ -25,6 +25,7 @@ from capital_dynamics.firms import FirmLoan, FirmMarket
 from capital_dynamics.education import EDUCATION, EducationSystem
 from capital_dynamics.energy import ENERGY, EnergySystem
 from capital_dynamics.ledger import DepositLedger
+from capital_dynamics.sovereign import SovereignDebtService
 from capital_dynamics.validation import validate_amount, validate_count
 
 EPS = 1e-9
@@ -162,6 +163,7 @@ class MonetarySimulation:
         self.mortality_multiplier = 1.0
         self.policy_changes = deque(maxlen=1000)
         self.history = deque(maxlen=history_limit)
+        self.sovereign = SovereignDebtService(self)
         self.market = FirmMarket(self)
         self.education = EducationSystem(self)
         self.energy = EnergySystem(self)
@@ -278,7 +280,7 @@ class MonetarySimulation:
     @property
     def government_debt(self):
         """Contractual principal plus accrued unpaid interest, not market value."""
-        return sum(x.principal + x.arrears for x in self.bonds)
+        return self.sovereign.debt
 
     @property
     def government_arrears(self):
@@ -286,24 +288,15 @@ class MonetarySimulation:
 
     @property
     def government_market_debt(self):
-        required_yield = self.config.bond_rate + self.sovereign_spread()
-        return sum(sum(self.bond_values(b, required_yield=required_yield)) for b in self.bonds)
+        return self.sovereign.market_debt
 
     @property
     def sovereign_market_access(self):
-        return (self.last_sovereign_default_year is None
-                or self.current_year - self.last_sovereign_default_year > self.config.sovereign_exclusion_years)
+        return self.sovereign.market_access
 
     def sovereign_spread(self, additional_debt=0.0):
         """Illustrative risk premium (capped at 50 percentage points), not a PD."""
-        # Explicit state, not history[-1]: appending a zero-output observation
-        # must not itself change bond prices after the accounts were closed.
-        nominal_output = self.reference_nominal_output
-        debt = self.government_debt + additional_debt
-        ratio = min(10, debt / max(nominal_output, EPS))
-        arrears_share = self.government_arrears / debt if debt > EPS else 0.0
-        return min(.5, self.config.sovereign_base_spread + self.config.sovereign_debt_sensitivity * ratio
-                   + self.config.sovereign_arrears_sensitivity * arrears_share + self.reputation_spread)
+        return self.sovereign.spread(additional_debt)
 
     def bond_values(self, bond: Bond, *, required_yield: float | None = None) -> tuple[float, float]:
         """PV of remaining principal/coupons and separately carried coupon arrears."""
@@ -314,7 +307,7 @@ class MonetarySimulation:
         return sum(self.bond_values(bond))
 
     def bond_obligations(self, year):
-        return sum(b.arrears + (b.principal if b.maturity <= year else 0) for b in self.bonds)
+        return self.sovereign.obligations(year)
 
     @property
     def capacity(self):
@@ -565,98 +558,17 @@ class MonetarySimulation:
                 self.loans.remove(loan)
 
     def sell_bond(self, holder, requested, *, refinance=False):
-        validate_amount(requested, "Bond purchases")
-        if not self.sovereign_market_access:
-            return 0.0
-        year = self.step_count + 1
-        headroom = max(0, self.config.debt_ceiling - self.government_debt)
-        rollover = sum(b.principal for b in self.bonds if b.maturity <= year) if refinance else 0.0
-        room = headroom + rollover
-        amount = min(requested, room, self.credit_room() if holder == BANK else self.accounts[holder])
-        if amount <= EPS:
-            return 0.0
-        if holder == BANK:
-            self.ledger.credit(GOV, amount, BANK,
-                               "Bank bond purchase creates treasury deposit", step=year)
-            self.flows["Bank bond credit"] += amount
-        else:
-            self.transfer(holder, GOV, amount, "Government bond purchase")
-        matched = max(0, amount - headroom)
-        coupon = self.config.bond_rate + self.sovereign_spread(additional_debt=amount - matched)
-        self.bonds.append(Bond(holder, amount, coupon, year, year + self.config.bond_term,
-                               last_coupon_year=year))
-        self.flows["Borrowing proceeds"] += amount
-        # Above-ceiling funding is earmarked for matched redemption, never
-        # available for coupons or discretionary spending.
-        if matched:
-            matured = [b for b in self.bonds if b.maturity <= year and b.issued < year]
-            self._pay_bonds(matured, principal=True, limit=matched)
-            self.flows["Refinanced principal"] += matched
-        return amount
+        return self.sovereign.sell_bond(holder, requested, refinance=refinance)
 
     def fund_government(self):
-        if self.config.monetary_financing:
-            self.issue_money(self.config.issuance_per_step)
-        self.service_bonds()
-        if not self.config.government_borrowing or not self.sovereign_market_access:
-            return
-        target = self.config.borrowing_target + self.bond_obligations(self.step_count + 1)
-        bank_target = target * self.config.bank_bond_fraction
-        household_target = target - bank_target
-        confidence = 1 / (1 + self.config.sovereign_risk_aversion * self.sovereign_spread())
-        offers = [(p, self.accounts[p.account] * self.config.bond_purchase_fraction * confidence)
-                  for p in self.population if p.age >= 18]
-        total = sum(amount for _, amount in offers)
-        for person, offer in offers:
-            raised = self.sell_bond(person.account, min(household_target, total) * offer / total if total else 0, refinance=True)
-            if raised and self.flows["Debt service shortfall"] > EPS:
-                self.service_bonds()
-        self.sell_bond(BANK, bank_target * confidence, refinance=True)
-        self.service_bonds()
+        return self.sovereign.fund_government()
 
     def _pay_bonds(self, bonds, *, principal, limit=math.inf):
-        due = sum(b.principal if principal else b.arrears for b in bonds)
-        available = min(limit, self.accounts[GOV], due)
-        if available <= EPS:
-            return
-        category = "Bond principal repaid" if principal else "Bond interest paid"
-        people = {p.account: p for p in self.population}
-        for bond in bonds:
-            obligation = bond.principal if principal else bond.arrears
-            amount = available * obligation / due if due else 0.0
-            if bond.holder == BANK:
-                paid = self.bank_payment(GOV, amount, category)
-                self.flows["Bank bond repayments"] += paid
-                if not principal:
-                    self.flows["Bank bond interest received"] += paid
-            else:
-                paid = self.transfer(GOV, bond.holder, amount, category)
-                if not principal and bond.holder in people:
-                    people[bond.holder].income_received += paid
-            if principal:
-                bond.principal = max(0, bond.principal - paid)
-            else:
-                bond.arrears = max(0, bond.arrears - paid)
-            self.flows[category] += paid
-            self.flows["Debt service spent"] += paid
-        self.bonds = [b for b in self.bonds if b.principal + b.arrears > EPS]
+        return self.sovereign.pay_bonds(bonds, principal=principal, limit=limit)
 
     def service_bonds(self):
         """Mandatory debt service, repeated safely without double-accruing coupons."""
-        year = self.step_count + 1
-        existing = [b for b in self.bonds if b.issued < year]
-        for bond in existing:
-            elapsed = max(0, year - max(bond.issued, bond.last_coupon_year))
-            interest = bond.principal * bond.rate * elapsed
-            bond.arrears += interest
-            bond.last_coupon_year = year
-            self.flows["Bond interest accrued"] += interest
-        due = self.bond_obligations(year)
-        self.flows["Debt service due"] = max(self.flows["Debt service due"], due + self.flows["Debt service spent"])
-        self._pay_bonds(existing, principal=False)
-        matured = [b for b in self.bonds if b.issued < year and b.maturity <= year]
-        self._pay_bonds(matured, principal=True)
-        self.flows["Debt service shortfall"] = self.bond_obligations(year)
+        return self.sovereign.service_bonds()
 
     @_synchronized
     def request_government_default(self):
@@ -684,26 +596,7 @@ class MonetarySimulation:
         self.energy.shock_pending = False
 
     def _execute_government_default(self):
-        self.sovereign_default_pending = False
-        if not self.bonds:
-            return
-        principal = sum(b.principal for b in self.bonds)
-        interest = sum(b.arrears for b in self.bonds)
-        market_loss = self.government_market_debt
-        bank_loss = sum(b.principal for b in self.bonds if b.holder == BANK)
-        for bond in self.bonds:
-            self.log(GOV, bond.holder, bond.principal + bond.arrears, "Sovereign debt repudiation (non-cash)")
-        self.bonds.clear()
-        self.flows["Sovereign debt written off"] += principal + interest
-        self.flows["Sovereign market losses"] += market_loss
-        self.flows["Bank bond principal losses"] += bank_loss
-        self.flows["Sovereign default event"] = 1
-        self.sovereign_default_count += 1
-        self.last_sovereign_default_year = self.step_count + 1
-        self.reputation_spread += self.config.sovereign_default_penalty
-        self.sovereign_events.append({"Year": self.step_count + 1, "Principal cancelled": principal,
-                                     "Interest cancelled": interest, "Creditor market loss": market_loss,
-                                     "Bank principal loss": bank_loss})
+        return self.sovereign.execute_default()
 
     def collect_taxes(self):
         taxable = np.array([max(0, self.net_wealth(p)) for p in self.population])
@@ -997,9 +890,7 @@ class MonetarySimulation:
         opening_valuation_reserve = self.bank_bond_valuation_reserve
         self.reset_flows()
         self._in_step = True
-        self.reputation_spread *= 1 - self.config.sovereign_reputation_recovery
-        if self.sovereign_default_pending:
-            self._execute_government_default()
+        self.sovereign.begin_year()
         opening_money, opening_base = self.broad_money, self.reserves
         opening_gov = self.accounts[GOV]
         self.flows["Opening government money"] = opening_gov

@@ -35,8 +35,12 @@ Windows (Python 3.12).
   The coordinator collects observations and retains bank-wide limits, contract
   creation, payments, defaults, and collateral liquidation.
 - `bonds.py` owns the bond contract and pure discounted valuation. The simulation
-  supplies the valuation year and market yield, retaining issuance, coupon
-  accrual, payments, and sovereign risk policy. `monetary.Bond` remains available.
+  supplies the valuation year and market yield; the sovereign service owns
+  issuance, coupon accrual, payments, and risk policy. `monetary.Bond` remains available.
+- `sovereign.py` owns sovereign debt issuance, funding/refinancing, coupon accrual,
+  pro-rata debt service, spreads/market access, and default execution.
+  `MonetarySimulation` retains delegating entry points and coordinates when
+  these workflows run, rather than implementing them.
 - `reporting.py` owns read-only history snapshots, sector balance sheets, resident
   exports, and living-standard statistics. `accounts.py` supplies shared
   institutional account names, re-exported from their original modules.
@@ -135,6 +139,28 @@ Queueing does not consume randomness, move money, or advance time. The next
 annual step applies the intervention using the active policy. Streamlit callbacks
 handle rejection notices and playback state; those UI concerns stay outside
 the model.
+
+## Sovereign debt responsibility boundary
+
+`SovereignDebtService` follows the existing sector-component composition pattern.
+It operates on the coordinator's live accounts, bond contracts, and annual
+flows; it does not cache contract lists or maintain parallel debt balances.
+This preserves existing access to `sim.bonds` and the public debt query and
+servicing methods. Contract valuation remains a separate pure calculation.
+
+The coordinator calls `sovereign.begin_year()` after entering the new year and
+before other annual transactions. This decays the reputation penalty and
+executes a queued default in the same order as before the extraction. Mandatory
+service still precedes discretionary budget allocation; repeated servicing
+does not double-accrue coupons, and matched refinancing cannot fund unrelated
+spending above the debt ceiling.
+
+Bank payments and treasury transfers continue through existing deposit operations,
+so debt service and default workflows retain their matching money, debt, bank
+equity, income, and flow entries. The component does not introduce another lock
+or attempt rollback: annual updates and intervention requests remain protected
+by the coordinator's batch lock. Direct low-level service calls require the
+same caller-side serialization as other sector operations.
 
 ## Reporting boundaries
 
