@@ -1,7 +1,7 @@
-"""Household loan contracts, repayment, collateral recovery, and write-offs.
+"""Household credit observations, origination, servicing, and default recovery.
 
-Underwriting remains pure policy in ``credit.py``. This component owns servicing
-existing loans using live contracts and the coordinator's deposit operations.
+Underwriting remains pure policy in ``credit.py``. This component collects its
+inputs and owns contracts using the coordinator's live deposit operations.
 It neither duplicates account balances nor decides bank-wide lending capacity.
 Callers serialize these workflows using the simulation's existing batch lock.
 """
@@ -10,9 +10,12 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from capital_dynamics.accounts import BANK, PRODUCER
+from capital_dynamics import credit
+from capital_dynamics.validation import validate_amount
 
 if TYPE_CHECKING:
-    from capital_dynamics.monetary import MonetarySimulation, Resident
+    from capital_dynamics.monetary import MonetarySimulation
+    from capital_dynamics.residents import Resident
 
 EPS = 1e-9
 
@@ -33,6 +36,63 @@ class Loan:
 class HouseholdLoanService:
     def __init__(self, sim: "MonetarySimulation"):
         self.sim = sim
+
+    def debt(self, person: "Resident") -> float:
+        return sum(loan.principal + loan.arrears for loan in self.sim.loans if loan.borrower == person.person_id)
+
+    def borrowing_room(self, person: "Resident") -> float:
+        sim = self.sim
+        collateral = max(0, person.assets * sim.price + sim.bond_assets(person))
+        return max(0, collateral * sim.config.borrowing_limit - self.debt(person))
+
+    def verified_income(self, person: "Resident") -> float:
+        # Deposits, loans, and hoped-for returns are not recurring income.
+        return max(0, person.last_repayment_income if person.income_observed
+                   else person.income - person.tax_paid)
+
+    def scheduled_debt_service(self, person: "Resident") -> float:
+        sim = self.sim
+        next_year = sim.step_count + 2
+        return sum((loan.principal if loan.maturity <= next_year else min(loan.installment, loan.principal))
+                   + loan.arrears + loan.principal * (loan.rate + sim.config.loan_rate_stress)
+                   for loan in sim.loans if loan.borrower == person.person_id)
+
+    def borrower_state(self, person: "Resident") -> credit.BorrowerState:
+        """Collect observed facts without giving pure underwriting mutable state."""
+        return credit.BorrowerState(
+            age=person.age,
+            fulltime_student=person.fulltime_student,
+            repayment_income=self.verified_income(person),
+            debt=self.debt(person),
+            borrowing_room=self.borrowing_room(person),
+            scheduled_service=self.scheduled_debt_service(person),
+            default_count=person.default_count,
+            last_default_year=person.last_default_year,
+            troubled=any(loan.missed or loan.arrears > EPS
+                         for loan in self.sim.loans if loan.borrower == person.person_id),
+        )
+
+    def borrower_risk(self, person: "Resident") -> float:
+        return credit.risk_score(self.borrower_state(person), self.sim.config)
+
+    def loan_quote(self, person: "Resident") -> tuple[float, float, float]:
+        sim = self.sim
+        return credit.loan_quote(self.borrower_state(person), sim.config, year=sim.step_count + 1)
+
+    def originate_loan(self, person: "Resident", requested: float) -> float:
+        sim = self.sim
+        validate_amount(requested, "Loan requests")
+        room, rate, score = self.loan_quote(person)
+        amount = min(requested, room, sim.credit_room())
+        if amount <= EPS:
+            return 0.0
+        term = sim.config.loan_term
+        sim.ledger.credit(person.account, amount, BANK,
+                          "Loan creates deposit and matching debt", step=sim.step_count + 1)
+        sim.loans.append(Loan(person.person_id, amount, amount / term,
+                              rate, sim.step_count + 1, sim.step_count + 1 + term, risk_score=score))
+        sim.flows["Loans originated"] += amount
+        return amount
 
     def pay_loan(self, person: "Resident", loan: Loan, principal_due: float) -> float:
         """Pay interest first, then destroy deposits against principal repayment."""

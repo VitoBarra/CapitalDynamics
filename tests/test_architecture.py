@@ -22,7 +22,7 @@ POLICY_DEPENDENCIES = {
     "ledger": {"validation"},
     "calibration": set(),
     "sovereign": {"accounts", "bonds", "validation"},
-    "household_credit": {"accounts"},
+    "household_credit": {"accounts", "credit", "validation"},
     "fiscal": {"accounts", "budget", "economics"},
     "residents": set(),
     "demography": {"accounts", "economics", "residents"},
@@ -30,6 +30,7 @@ POLICY_DEPENDENCIES = {
     "business_credit": {"accounts", "validation"},
     "banking": {"accounts"},
     "households": set(),
+    "technology": set(),
 }
 
 
@@ -126,6 +127,39 @@ class ArchitectureTests(unittest.TestCase):
         for name, allowed in POLICY_DEPENDENCIES.items():
             with self.subTest(module=name):
                 self.assertLessEqual(self.graph[name], allowed)
+
+    def test_sector_workflow_entry_points_only_delegate(self):
+        """Do not let sector policy accumulate in the coordinator again."""
+        module = ast.parse((PACKAGE / "monetary.py").read_text(encoding="utf-8"))
+        coordinator = next(node for node in module.body
+                           if isinstance(node, ast.ClassDef) and node.name == "MonetarySimulation")
+        methods = {node.name: node for node in coordinator.body if isinstance(node, ast.FunctionDef)}
+        owners = {
+            "household_credit": ("debt", "borrowing_room", "verified_income", "scheduled_debt_service",
+                                 "borrower_risk", "loan_quote", "originate_loan", "pay_loan",
+                                 "liquidate_collateral", "resolve_loan", "service_loans"),
+            "business_credit": ("originate_firm_loan", "service_firm_loans", "resolve_firm_debt"),
+            "fiscal": ("collect_taxes", "prepare_budget", "pay_policies"),
+            "sovereign": ("sell_bond", "fund_government", "service_bonds"),
+            "healthcare": ("death_probability", "private_death_probability",
+                           "private_premium", "individual_death_probability", "update_health"),
+            "demography": ("mortality_observations", "settle_estates"),
+            "banking": ("money_room", "credit_room"),
+            "households": ("consume",),
+        }
+        for owner, names in owners.items():
+            for name in names:
+                with self.subTest(method=name, owner=owner):
+                    body = methods[name].body
+                    if isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant):
+                        body = body[1:]
+                    self.assertEqual(len(body), 1, f"Keep {name} policy inside {owner}")
+                    self.assertIsInstance(body[0], ast.Return)
+                    self.assertEqual(ast.unparse(body[0].value.func), f"self.{owner}.{name}")
+        self.assertEqual(ast.unparse(methods["advance_technology"].body[-1].value.func),
+                         "self.technology.advance")
+        self.assertEqual(ast.unparse(methods["demographics"].body[-1].value.func),
+                         "self.demography.advance")
 
     def test_package_has_no_runtime_import_cycles(self):
         visited = set()

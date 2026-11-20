@@ -42,11 +42,10 @@ Windows (Python 3.12).
   books the matching reserves, debt, equity, and annual flows.
 - `credit.py` owns pure household risk scoring and underwriting. It accepts an
   immutable borrower observation and configuration, not the mutable simulation.
-  The coordinator collects observations and retains bank-wide limits and
-  contract creation.
-- `household_credit.py` owns the household loan contract, repayment servicing,
-  collateral liquidation, and residual write-offs/default recording. The
-  simulation re-exports `Loan` and retains delegating servicing entry points.
+- `household_credit.py` owns borrower observation collection, household contract
+  creation, repayment servicing, collateral liquidation, and residual write-offs.
+  It calls pure underwriting and the shared bank-capacity boundary. The
+  simulation re-exports `Loan` and retains delegating credit entry points.
 - `business_credit.py` owns the business loan contract, working-capital
   origination, servicing, and residual debt resolution. `FirmLoan` remains
   available from `firms` and `monetary` for compatibility.
@@ -56,6 +55,9 @@ Windows (Python 3.12).
 - `households.py` owns household investment demand, pro-rata goods/credit
   allocation, investment-risk capital formation, and consumption. The
   coordinator retains public-before-private investment phase ordering.
+- `technology.py` owns frontier growth/discovery policy and schedules firm
+  innovation/adoption through the market. The coordinator retains the independent
+  seeded streams and annual phase ordering.
 - `bonds.py` owns the bond contract and pure discounted valuation. The simulation
   supplies the valuation year and market yield; the sovereign service owns
   issuance, coupon accrual, payments, and risk policy. `monetary.Bond` remains available.
@@ -94,7 +96,7 @@ when there is an actual alternative implementation to support.
   The coordinator supplies state to these independent calculations.
 
 `tests/test_architecture.py` enforces domain/presentation separation, narrow
-policy dependencies, and the absence of runtime import cycles using static
+policy dependencies, delegating sector entry points, and no runtime import cycles using static
 import inspection. Type-checking-only annotations may refer back to model
 types without creating runtime dependencies. These tests run in the existing
 CI regression suite; they complement behavioral tests rather than claiming
@@ -200,8 +202,9 @@ existing bank payment operation. Residual losses are journaled as non-cash
 write-offs, not payments.
 
 Estate settlement uses the same resolution path with `borrower_default=False`,
-so death does not increment the resident's default history. The coordinator
-retains underwriting observations, origination/bank-wide capacity checks, and
+so death does not increment the resident's default history. The loan component
+also collects immutable borrower facts and originates contracts, applying shared
+bank-capacity checks through the simulation facade. The coordinator retains
 the batch lock; pure eligibility/rate calculations remain in `credit.py`.
 Direct servicing calls, like other sector workflows, require caller-side
 serialization.
@@ -340,6 +343,20 @@ delegating entry point. Shared capital purchases and lending operations remain
 behind their existing simulation interfaces, and direct spending workflows
 require caller-side serialization.
 
+## Technology responsibility boundary
+
+`TechnologySystem` owns frontier productivity, trend growth, and breakthrough
+policy. It compounds frontier changes before calling the goods market's
+research/adoption workflow, then reports total realized growth including any
+market discoveries. Frontier events retain the original next-year convention
+and bounded journal.
+
+The coordinator still creates and exposes the independent technology RNG and
+technology state for compatibility. Disabled frontier discoveries consume no
+draws; enabled discoveries use only that dedicated stream. No demographic,
+investment, or sector RNG is replaced or reseeded by this component.
+`effective_productivity` and `advance_technology` remain simulation entry points.
+
 ## Reporting boundaries
 
 Reports return fresh dictionaries without changing economic state, recording
@@ -372,7 +389,8 @@ debt service, eligibility, and default history. `credit.risk_score` and
 they do not access accounts, draw randomness, or change contracts.
 
 `MonetarySimulation.borrower_risk` and `.loan_quote` retain the public entry
-points and collect current observations. Quotes return `(room, rate, score)`;
+points and delegate observation collection to the household loan component.
+Quotes return `(room, rate, score)`;
 the year is the proposed issuance year (`step_count + 1`), including at startup.
 Cooldown exclusion includes its final year. A rejected borrower still receives
 the modeled rate and score, but has zero borrowing room.

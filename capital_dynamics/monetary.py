@@ -33,6 +33,7 @@ from capital_dynamics.households import HouseholdSpending
 from capital_dynamics.healthcare import HealthcareSystem
 from capital_dynamics.residents import Resident
 from capital_dynamics.sovereign import SovereignDebtService
+from capital_dynamics.technology import TechnologySystem
 from capital_dynamics.validation import validate_amount, validate_count
 
 EPS = 1e-9
@@ -80,6 +81,7 @@ class MonetarySimulation:
         self.technology_index = 1.0
         self.technology_breakthroughs = 0
         self.technology_events = deque(maxlen=history_limit)
+        self.technology = TechnologySystem(self)
         self.population = initial_population(self.config, seed)
         self.ledger = DepositLedger({p.account: self.config.initial_money_per_person for p in self.population})
         self.accounts.update({GOV: 0.0, PRODUCER: self.config.initial_producer_money, HEALTH: 0.0, EDUCATION: 0.0, ENERGY: 0.0})
@@ -146,7 +148,7 @@ class MonetarySimulation:
     @property
     def effective_productivity(self):
         """Technology frontier; adopted firm productivity is reported separately."""
-        return self.config.productivity * self.technology_index
+        return self.technology.effective_productivity
 
     @property
     def goods_remaining(self):
@@ -169,23 +171,7 @@ class MonetarySimulation:
 
     def advance_technology(self):
         """Economy-wide gradual learning plus occasional permanent innovations."""
-        opening_index = self.technology_index
-        gain = 0.0
-        if (self.config.technology_breakthrough_probability > 0
-                and self.technology_rng.random() < self.config.technology_breakthrough_probability):
-            gain = self.technology_rng.uniform(self.config.technology_gain_min, self.config.technology_gain_max)
-            self.technology_breakthroughs += 1
-            self.technology_events.append({"Year": self.step_count + 1, "Source": "Frontier",
-                                           "Technology productivity gain": gain})
-            self.flows["Technology breakthrough event"] = 1
-        factor = (1 + self.config.productivity_growth) * (1 + gain)
-        self.technology_index *= factor
-        self.flows["Technology productivity gain"] = gain
-        self.flows["Productivity growth realized"] = factor - 1
-        self.market.innovate()
-        self.flows["Productivity growth realized"] = self.technology_index / opening_index - 1
-        if self.flows["Research breakthroughs"]:
-            self.flows["Technology breakthrough event"] = 1
+        return self.technology.advance()
 
     @property
     def capped_supply(self):
@@ -262,7 +248,7 @@ class MonetarySimulation:
         return [getattr(self.config, name) for name in ALLOCATION_FIELDS]
 
     def debt(self, person):
-        return sum(x.principal + x.arrears for x in self.loans if x.borrower == person.person_id)
+        return self.household_credit.debt(person)
 
     def bond_assets(self, person):
         required_yield = self.config.bond_rate + self.sovereign_spread()
@@ -274,42 +260,24 @@ class MonetarySimulation:
 
     def borrowing_room(self, person):
         """The same collateral rule applies to demand and actual origination."""
-        collateral = max(0, person.assets * self.price + self.bond_assets(person))
-        return max(0, collateral * self.config.borrowing_limit - self.debt(person))
+        return self.household_credit.borrowing_room(person)
 
     def verified_income(self, person):
-        # At startup only wages already paid are observable; deposits, loans
-        # and hoped-for returns are never treated as recurring income.
-        return max(0, person.last_repayment_income if person.income_observed
-                   else person.income - person.tax_paid)
+        return self.household_credit.verified_income(person)
 
     def scheduled_debt_service(self, person):
-        next_year = self.step_count + 2
-        return sum((loan.principal if loan.maturity <= next_year else min(loan.installment, loan.principal))
-                   + loan.arrears + loan.principal * (loan.rate + self.config.loan_rate_stress)
-                   for loan in self.loans if loan.borrower == person.person_id)
+        return self.household_credit.scheduled_debt_service(person)
 
     def _borrower_state(self, person: Resident) -> credit.BorrowerState:
         """Collect observed facts without giving underwriting mutable state."""
-        return credit.BorrowerState(
-            age=person.age,
-            fulltime_student=person.fulltime_student,
-            repayment_income=self.verified_income(person),
-            debt=self.debt(person),
-            borrowing_room=self.borrowing_room(person),
-            scheduled_service=self.scheduled_debt_service(person),
-            default_count=person.default_count,
-            last_default_year=person.last_default_year,
-            troubled=any(loan.missed or loan.arrears > EPS
-                         for loan in self.loans if loan.borrower == person.person_id),
-        )
+        return self.household_credit.borrower_state(person)
 
     def borrower_risk(self, person: Resident) -> float:
-        return credit.risk_score(self._borrower_state(person), self.config)
+        return self.household_credit.borrower_risk(person)
 
     def loan_quote(self, person: Resident) -> tuple[float, float, float]:
         """Common income, collateral and rate quote used by demand and issuance."""
-        return credit.loan_quote(self._borrower_state(person), self.config, year=self.step_count + 1)
+        return self.household_credit.loan_quote(person)
 
     def log(self, payer, payee, amount, purpose):
         self.ledger.record(payer, payee, amount, purpose, step=self.step_count + 1)
@@ -334,18 +302,7 @@ class MonetarySimulation:
         return issued
 
     def originate_loan(self, person, requested):
-        validate_amount(requested, "Loan requests")
-        room, rate, score = self.loan_quote(person)
-        amount = min(requested, room, self.credit_room())
-        if amount <= EPS:
-            return 0.0
-        term = self.config.loan_term
-        self.ledger.credit(person.account, amount, BANK,
-                           "Loan creates deposit and matching debt", step=self.step_count + 1)
-        self.loans.append(Loan(person.person_id, amount, amount / term,
-                               rate, self.step_count + 1, self.step_count + 1 + term, risk_score=score))
-        self.flows["Loans originated"] += amount
-        return amount
+        return self.household_credit.originate_loan(person, requested)
 
     def bank_payment(self, account, amount, purpose):
         return self.ledger.debit(account, amount, BANK, purpose, step=self.step_count + 1)
