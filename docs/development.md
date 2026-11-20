@@ -20,6 +20,9 @@ tests. No separate test runner is required.
   go through the simulation's ledger rather than creating independent money.
 - `budget.py` owns allocation validation and calculations shared by the model
   and dashboard.
+- `ledger.py` owns deposit transfers, creation/destruction, and the bounded
+  transaction journal. It has no simulation or policy dependency. The simulation
+  books the matching reserves, debt, equity, and annual flows.
 - UI modules render and collect inputs; economic calculations belong in the
   model modules so they can be tested without a running dashboard.
 
@@ -46,3 +49,22 @@ Test invalid input as well as successful scenarios. For economic changes, verify
 money, government debt, inventory, and energy accounting identities, not just
 individual output values. Keep new tests deterministic and independent of
 wall-clock timing.
+
+## Deposit accounting
+
+`MonetarySimulation.accounts` and `.transactions` expose the ledger's live
+balances and bounded journal for compatibility. `transfer`, `log`, and
+`bank_payment` remain simulation entry points; sector modules need not know
+the ledger implementation.
+
+The ledger takes an explicit step number instead of depending on a simulation
+or clock. Transfers check both accounts before changing either balance. They
+cap payment at the payer's available deposits; credits and debits respectively
+create and destroy deposits. Invalid amounts and overflowing destination
+balances are rejected before mutation. Non-cash events use `record` without
+changing balances.
+
+Loan eligibility, money caps, reserves, debt contracts, and annual flow totals
+remain simulation responsibilities, not ledger policy. Preserve the simulation's
+batch lock when changing these multi-operation workflows; a journal entry alone
+does not make a whole year transactional or provide rollback after a failed run.

@@ -22,6 +22,7 @@ from capital_dynamics.economics import age_dependent_birth_prob, gini_coefficien
 from capital_dynamics.firms import FirmLoan, FirmMarket
 from capital_dynamics.education import EDUCATION, EducationSystem
 from capital_dynamics.energy import ENERGY, EnergySystem
+from capital_dynamics.ledger import DepositLedger
 
 EPS = 1e-9
 GOV, PRODUCER, HEALTH, BANK = "Government", "Production", "Healthcare", "Bank"
@@ -124,7 +125,7 @@ class MonetarySimulation:
         for person in self.population:
             # Synthetic pre-simulation schooling, independent of wealth.
             person.school_years = min(12, max(0, person.age - 6))
-        self.accounts = {p.account: self.config.initial_money_per_person for p in self.population}
+        self.ledger = DepositLedger({p.account: self.config.initial_money_per_person for p in self.population})
         self.accounts.update({GOV: 0.0, PRODUCER: self.config.initial_producer_money, HEALTH: 0.0, EDUCATION: 0.0, ENERGY: 0.0})
         self.reserves = self.broad_money + self.config.initial_bank_capital
         if self.config.money_cap and self.capped_supply > self.config.money_cap + EPS:
@@ -149,7 +150,6 @@ class MonetarySimulation:
         self.sovereign_events = deque(maxlen=1000)
         self.mortality_multiplier = 1.0
         self.policy_changes = deque(maxlen=1000)
-        self.transactions = deque(maxlen=10000)
         self.history = deque(maxlen=history_limit)
         self.market = FirmMarket(self)
         self.education = EducationSystem(self)
@@ -166,8 +166,17 @@ class MonetarySimulation:
         self.record()
 
     @property
+    def accounts(self):
+        """Live deposit balances, retained for existing sector integrations."""
+        return self.ledger.accounts
+
+    @property
+    def transactions(self):
+        return self.ledger.transactions
+
+    @property
     def broad_money(self):
-        return sum(self.accounts.values())
+        return self.ledger.broad_money
 
     @property
     def effective_productivity(self):
@@ -358,18 +367,10 @@ class MonetarySimulation:
         return room, rate, score
 
     def log(self, payer, payee, amount, purpose):
-        if amount > EPS:
-            self.transactions.append({"Step": self.step_count + 1, "From": payer, "To": payee,
-                                      "Amount": float(amount), "Purpose": purpose})
+        self.ledger.record(payer, payee, amount, purpose, step=self.step_count + 1)
 
     def transfer(self, payer, payee, amount, purpose):
-        if not math.isfinite(amount) or amount < -EPS:
-            raise ValueError("Transfers must be finite and non-negative.")
-        paid = min(max(amount, 0), self.accounts[payer])
-        self.accounts[payer] -= paid
-        self.accounts[payee] += paid
-        self.log(payer, payee, paid, purpose)
-        return paid
+        return self.ledger.transfer(payer, payee, amount, purpose, step=self.step_count + 1)
 
     def money_room(self):
         if not self.config.money_cap:
@@ -391,10 +392,10 @@ class MonetarySimulation:
         if not math.isfinite(amount) or amount < 0:
             raise ValueError("Issuance must be finite and non-negative.")
         issued = min(amount, self.money_room())
+        self.ledger.credit(GOV, issued, "Monetary authority",
+                           "Fiat grant (not tax or bond revenue)", step=self.step_count + 1)
         self.reserves += issued
-        self.accounts[GOV] += issued
         self.flows["Money issued"] += issued
-        self.log("Monetary authority", GOV, issued, "Fiat grant (not tax or bond revenue)")
         return issued
 
     def originate_loan(self, person, requested):
@@ -405,18 +406,15 @@ class MonetarySimulation:
         if amount <= EPS:
             return 0.0
         term = self.config.loan_term
-        self.accounts[person.account] += amount
+        self.ledger.credit(person.account, amount, BANK,
+                           "Loan creates deposit and matching debt", step=self.step_count + 1)
         self.loans.append(Loan(person.person_id, amount, amount / term,
                                rate, self.step_count + 1, self.step_count + 1 + term, risk_score=score))
         self.flows["Loans originated"] += amount
-        self.log(BANK, person.account, amount, "Loan creates deposit and matching debt")
         return amount
 
     def bank_payment(self, account, amount, purpose):
-        paid = min(self.accounts[account], max(0, amount))
-        self.accounts[account] -= paid
-        self.log(account, BANK, paid, purpose)
-        return paid
+        return self.ledger.debit(account, amount, BANK, purpose, step=self.step_count + 1)
 
     def originate_firm_loan(self, firm, requested):
         """Working capital needs past sales and positive operating margin."""
@@ -435,11 +433,11 @@ class MonetarySimulation:
         if amount <= EPS:
             return 0.0
         term = self.config.firm_loan_term
-        self.accounts[firm.account] += amount
+        self.ledger.credit(firm.account, amount, BANK,
+                           "Business loan creates deposit and debt", step=self.step_count + 1)
         self.firm_loans.append(FirmLoan(firm.firm_id, amount, amount / term, rate,
                                        self.step_count + 1, self.step_count + 1 + term))
         self.flows["Business loans originated"] += amount
-        self.log(BANK, firm.account, amount, "Business loan creates deposit and debt")
         return amount
 
     def service_firm_loans(self):
@@ -575,9 +573,9 @@ class MonetarySimulation:
         if amount <= EPS:
             return 0.0
         if holder == BANK:
-            self.accounts[GOV] += amount
+            self.ledger.credit(GOV, amount, BANK,
+                               "Bank bond purchase creates treasury deposit", step=year)
             self.flows["Bank bond credit"] += amount
-            self.log(BANK, GOV, amount, "Bank bond purchase creates treasury deposit")
         else:
             self.transfer(holder, GOV, amount, "Government bond purchase")
         matched = max(0, amount - headroom)
@@ -800,10 +798,11 @@ class MonetarySimulation:
         if self.config.money_cap_type == "Broad money":
             dividends = min(dividends, self.money_room())
         for p in self.population:
-            self.accounts[p.account] += dividends / len(self.population)
+            self.ledger.credit(p.account, dividends / len(self.population), BANK,
+                               "Bank distribution creates deposits against bank equity",
+                               step=self.step_count + 1)
             p.income_received += dividends / len(self.population)
             p.bank_distribution_received += dividends / len(self.population)
-            self.log(BANK, p.account, dividends / len(self.population), "Bank distribution creates deposits against bank equity")
         self.flows["Bank distributions"] = dividends
 
     def death_probability(self, age, *, funded=True, risk_factor=None):
