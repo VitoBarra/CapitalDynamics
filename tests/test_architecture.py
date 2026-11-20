@@ -29,6 +29,7 @@ POLICY_DEPENDENCIES = {
     "healthcare": {"accounts", "economics"},
     "business_credit": {"accounts", "validation"},
     "banking": {"accounts"},
+    "households": set(),
 }
 
 

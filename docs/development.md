@@ -53,6 +53,9 @@ Windows (Python 3.12).
 - `banking.py` owns bank book/prudential valuation, combined loan exposure,
   capital/reserve/cap lending limits, and dividend policy. The coordinator
   retains compatible bank query methods and properties.
+- `households.py` owns household investment demand, pro-rata goods/credit
+  allocation, investment-risk capital formation, and consumption. The
+  coordinator retains public-before-private investment phase ordering.
 - `bonds.py` owns the bond contract and pure discounted valuation. The simulation
   supplies the valuation year and market yield; the sovereign service owns
   issuance, coupon accrual, payments, and risk policy. `monetary.Bond` remains available.
@@ -315,6 +318,27 @@ continues to recycle healthcare provider income before bank distributions.
 Money issuance remains an authority operation and credit contracts remain
 owned by their respective components. Direct dividend execution requires
 caller-side serialization, like other sector workflows.
+
+## Household spending responsibility boundary
+
+`HouseholdSpending` uses current resident deposits, the firm market, credit entry
+points, and the existing simulation RNG. Household investment applies only to
+working-age residents. Credit requests are scaled to bank capacity and available
+goods before origination, while funded cash offers still expose unmet demand.
+The market determines paid amounts and actual goods quantities; the aggregate
+price index must not be used to infer physical purchases.
+
+Investment risk reduces newly formed capital, not deposits or existing assets.
+Preserve one risk draw per eligible adult in population order even when no goods
+are purchased; omitting those draws would change subsequent seeded demographic
+outcomes. Consumption includes all residents, scales cash demand by the policy
+rate, and records actual paid cash and purchased units without drawing randomness.
+
+`MonetarySimulation.invest` remains the public investment phase: fiscal public
+investment runs before household investment. `consume` remains a compatible
+delegating entry point. Shared capital purchases and lending operations remain
+behind their existing simulation interfaces, and direct spending workflows
+require caller-side serialization.
 
 ## Reporting boundaries
 

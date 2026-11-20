@@ -29,6 +29,7 @@ from capital_dynamics.education import EDUCATION, EducationSystem
 from capital_dynamics.energy import ENERGY, EnergySystem
 from capital_dynamics.ledger import DepositLedger
 from capital_dynamics.household_credit import HouseholdLoanService, Loan
+from capital_dynamics.households import HouseholdSpending
 from capital_dynamics.healthcare import HealthcareSystem
 from capital_dynamics.residents import Resident
 from capital_dynamics.sovereign import SovereignDebtService
@@ -109,6 +110,7 @@ class MonetarySimulation:
         self.policy_changes = deque(maxlen=1000)
         self.history = deque(maxlen=history_limit)
         self.household_credit = HouseholdLoanService(self)
+        self.households = HouseholdSpending(self)
         self.business_credit = BusinessLoanService(self)
         self.sovereign = SovereignDebtService(self)
         self.fiscal = FiscalPolicy(self)
@@ -429,54 +431,10 @@ class MonetarySimulation:
 
     def invest(self):
         self.fiscal.invest_public()
-        # Pro-rata rationing of goods and credit avoids person-list order effects.
-        adults = [p for p in self.population if 18 <= p.age < self.config.retirement_age]
-        own = [self.accounts[p.account] * self.config.private_investment_fraction for p in adults]
-        credit = [min(self.loan_quote(p)[0],
-                      self.config.loan_demand * self.config.initial_money_per_person)
-                  if self.config.lending_enabled else 0.0 for p in adults]
-        total_credit = sum(credit)
-        credit_scale = min(1, self.credit_room() / total_credit) if total_credit else 0
-        desires = [cash + loan * credit_scale for cash, loan in zip(own, credit)]
-        self.nominal_demand += sum(desires)
-        total = sum(desires)
-        supply_value = sum(f.inventory * f.price for f in self.market.active)
-        scale = min(1, supply_value / total) if total else 0
-        offers = {}
-        for person, loan, desire in zip(adults, credit, desires):
-            self.originate_loan(person, loan * credit_scale * scale)
-            # Full funded cash offers reveal unmet demand, while loan creation
-            # remains limited to the purchases that available goods can support.
-            offers[person.account] = min(desire, self.accounts[person.account])
-        purchases = self.market.buy(offers, "Private capital goods purchase")
-        for person in adults:
-            _, units = purchases[person.account]
-            self.flows["Real investment"] += units
-            efficiency = self.config.base_eff
-            failed = self.rng.rand() < self.config.investment_risk
-            if failed:
-                efficiency *= 1 - self.config.failed_investment_loss
-            if units > 0:
-                self.flows["Failed private investments"] += int(failed)
-                self.flows["Private capital shortfall"] += units * (self.config.base_eff - efficiency)
-                self.flows["Private capital added"] += units * efficiency
-            person.assets += units * efficiency
+        self.households.invest()
 
     def consume(self):
-        # A higher policy rate discourages current consumption in this toy rule.
-        fraction = self.config.consumption_fraction / (1 + self.config.policy_rate)
-        offers = [self.accounts[p.account] * fraction for p in self.population]
-        demand = sum(offers)
-        self.nominal_demand += demand
-        purchases = self.market.buy({p.account: offer for p, offer in zip(self.population, offers)}, "Consumption")
-        units = 0.0
-        for person in self.population:
-            paid, bought = purchases[person.account]
-            person.consumption_paid += paid
-            person.consumption_units += bought
-            self.flows["Consumption"] += paid
-            units += bought
-        self.flows["Real consumption"] = units
+        return self.households.consume()
 
     def distribute_income(self):
         # Firm dividends are paid by the market after business debt service.
