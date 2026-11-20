@@ -16,6 +16,7 @@ from typing import Any
 import numpy as np
 
 from capital_dynamics.budget import ALLOCATION_FIELDS
+from capital_dynamics.banking import BankingSystem
 from capital_dynamics.bonds import Bond, bond_values
 from capital_dynamics import credit, reporting
 from capital_dynamics.accounts import BANK, GOV, HEALTH, PRODUCER
@@ -82,6 +83,7 @@ class MonetarySimulation:
         self.ledger = DepositLedger({p.account: self.config.initial_money_per_person for p in self.population})
         self.accounts.update({GOV: 0.0, PRODUCER: self.config.initial_producer_money, HEALTH: 0.0, EDUCATION: 0.0, ENERGY: 0.0})
         self.reserves = self.broad_money + self.config.initial_bank_capital
+        self.banking = BankingSystem(self)
         if self.config.money_cap and self.capped_supply > self.config.money_cap + EPS:
             raise ValueError("Money cap is below starting supply. Increase the cap or lower initial money.")
         self.next_id = self.config.pop_size
@@ -161,7 +163,7 @@ class MonetarySimulation:
 
     @property
     def bank_loans(self):
-        return [*self.loans, *self.firm_loans]
+        return self.banking.bank_loans
 
     def advance_technology(self):
         """Economy-wide gradual learning plus occasional permanent innovations."""
@@ -185,32 +187,24 @@ class MonetarySimulation:
 
     @property
     def capped_supply(self):
-        return self.reserves if self.config.money_cap_type == "Base money" else self.broad_money
+        return self.banking.capped_supply
 
     @property
     def bank_equity(self):
-        required_yield = self.config.bond_rate + self.sovereign_spread()
-        return self.reserves + sum(x.principal + x.arrears for x in self.bank_loans) + sum(
-            sum(self.bond_values(x, required_yield=required_yield)) for x in self.bonds if x.holder == BANK) - self.broad_money
+        return self.banking.bank_equity
 
     @property
     def unpaid_interest(self):
-        return sum(loan.arrears for loan in self.bank_loans)
+        return self.banking.unpaid_interest
 
     @property
     def prudential_equity(self):
         """Exclude uncollected interest and unrealized gains; retain bond losses."""
-        required_yield = self.config.bond_rate + self.sovereign_spread()
-        return (self.reserves + sum(loan.principal for loan in self.bank_loans)
-                + sum(min(b.principal, self.bond_values(b, required_yield=required_yield)[0])
-                      for b in self.bonds if b.holder == BANK)
-                - self.broad_money)
+        return self.banking.prudential_equity
 
     @property
     def bank_bond_valuation_reserve(self):
-        required_yield = self.config.bond_rate + self.sovereign_spread()
-        return sum(max(0, b.principal - self.bond_values(b, required_yield=required_yield)[0])
-                   for b in self.bonds if b.holder == BANK)
+        return self.banking.bank_bond_valuation_reserve
 
     @property
     def current_year(self):
@@ -322,20 +316,11 @@ class MonetarySimulation:
         return self.ledger.transfer(payer, payee, amount, purpose, step=self.step_count + 1)
 
     def money_room(self):
-        if not self.config.money_cap:
-            return math.inf
-        return max(0, self.config.money_cap - self.capped_supply)
+        return self.banking.money_room()
 
     def credit_room(self):
         """All loans and bank-held bonds carry 100% risk weight in this model."""
-        if self.prudential_equity <= EPS:
-            return 0.0
-        risk_assets = sum(x.principal + x.arrears for x in self.bank_loans) + sum(
-            x.principal for x in self.bonds if x.holder == BANK)
-        capital = self.prudential_equity / self.config.capital_ratio - risk_assets if self.config.capital_ratio else math.inf
-        liquidity = self.reserves / self.config.reserve_ratio - self.broad_money if self.config.reserve_ratio else math.inf
-        cap = self.money_room() if self.config.money_cap_type == "Broad money" else math.inf
-        return max(0, min(capital, liquidity, cap))
+        return self.banking.credit_room()
 
     def issue_money(self, amount):
         validate_amount(amount, "Issuance")
@@ -496,22 +481,7 @@ class MonetarySimulation:
     def distribute_income(self):
         # Firm dividends are paid by the market after business debt service.
         self.healthcare.distribute_income()
-        excess = max(0, self.prudential_equity - self.config.initial_bank_capital)
-        dividends = excess * self.config.bank_dividend_fraction
-        # Distributions cannot leave the bank below capital or reserve constraints.
-        risk = sum(x.principal + x.arrears for x in self.bank_loans) + sum(b.principal for b in self.bonds if b.holder == BANK)
-        dividends = min(dividends, max(0, self.prudential_equity - risk * self.config.capital_ratio))
-        if self.config.reserve_ratio:
-            dividends = min(dividends, max(0, self.reserves / self.config.reserve_ratio - self.broad_money))
-        if self.config.money_cap_type == "Broad money":
-            dividends = min(dividends, self.money_room())
-        for p in self.population:
-            self.ledger.credit(p.account, dividends / len(self.population), BANK,
-                               "Bank distribution creates deposits against bank equity",
-                               step=self.step_count + 1)
-            p.income_received += dividends / len(self.population)
-            p.bank_distribution_received += dividends / len(self.population)
-        self.flows["Bank distributions"] = dividends
+        self.banking.distribute_dividends()
 
     def death_probability(self, age, *, funded=True, risk_factor=None):
         return self.healthcare.death_probability(age, funded=funded, risk_factor=risk_factor)

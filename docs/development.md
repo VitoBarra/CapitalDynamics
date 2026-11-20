@@ -50,6 +50,9 @@ Windows (Python 3.12).
 - `business_credit.py` owns the business loan contract, working-capital
   origination, servicing, and residual debt resolution. `FirmLoan` remains
   available from `firms` and `monetary` for compatibility.
+- `banking.py` owns bank book/prudential valuation, combined loan exposure,
+  capital/reserve/cap lending limits, and dividend policy. The coordinator
+  retains compatible bank query methods and properties.
 - `bonds.py` owns the bond contract and pure discounted valuation. The simulation
   supplies the valuation year and market yield; the sovereign service owns
   issuance, coupon accrual, payments, and risk policy. `monetary.Bond` remains available.
@@ -289,6 +292,29 @@ contracts already removed by that workflow. Preserve this guard when changing
 servicing to avoid resolving the same firm twice. `originate_firm_loan`,
 `service_firm_loans`, and `resolve_firm_debt` remain compatible simulation entry
 points; direct calls require caller-side serialization.
+
+## Bank balance-sheet and distribution boundary
+
+`BankingSystem` reads live reserves, deposit liabilities, household/business
+loan lists, and bank-held bond contracts. Book equity includes unpaid interest
+and market-valued bond claims. Prudential equity excludes uncollected loan
+interest and bond premiums, but retains bond valuation losses. Neither query
+mutates contracts or caches valuations across policy/account changes.
+
+Lending capacity applies capital, reserves, and broad-money caps to all loans
+and bank-held bond principal at the existing 100% risk weight. A base-money cap
+limits reserve issuance, not deposit-creating lending; a zero cap disables the
+ceiling. Non-positive prudential equity blocks new credit even when ratios
+are zero.
+
+Dividend policy uses excess prudential equity above initial bank capital and
+checks post-distribution capital, liquidity, and broad-money headroom. Payments
+create resident deposits against bank equity without changing reserves, and
+record personal income and bank distributions separately. The coordinator
+continues to recycle healthcare provider income before bank distributions.
+Money issuance remains an authority operation and credit contracts remain
+owned by their respective components. Direct dividend execution requires
+caller-side serialization, like other sector workflows.
 
 ## Reporting boundaries
 

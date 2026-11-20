@@ -28,6 +28,7 @@ POLICY_DEPENDENCIES = {
     "demography": {"accounts", "economics", "residents"},
     "healthcare": {"accounts", "economics"},
     "business_credit": {"accounts", "validation"},
+    "banking": {"accounts"},
 }
 
 
