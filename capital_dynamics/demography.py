@@ -1,0 +1,96 @@
+"""Population initialization, mortality cohorts, estate settlement, and births.
+
+The component uses the coordinator's live population, accounts, contracts, and
+existing random streams. No extra random generator is introduced during annual
+updates, and loans are resolved before distributing an estate.
+"""
+
+from dataclasses import replace
+import random
+from typing import TYPE_CHECKING
+
+from capital_dynamics.accounts import GOV
+from capital_dynamics.economics import age_dependent_birth_prob
+from capital_dynamics.residents import Resident
+
+if TYPE_CHECKING:
+    from capital_dynamics.config import MonetaryConfig
+    from capital_dynamics.monetary import MonetarySimulation
+
+
+def initial_population(config: "MonetaryConfig", seed: int) -> list[Resident]:
+    """Create the starting cohort using the original independent age/preference streams."""
+    ages, preferences = random.Random(seed), random.Random(seed + 1)
+    population = [
+        Resident(i, ages.randint(1, 50), config.initial_capacity / config.pop_size,
+                 healthcare_preference=preferences.uniform(0.5, 1.5))
+        for i in range(config.pop_size)
+    ]
+    for person in population:
+        # Synthetic pre-simulation schooling, independent of wealth.
+        person.school_years = min(12, max(0, person.age - 6))
+    return population
+
+
+class DemographicSystem:
+    def __init__(self, sim: "MonetarySimulation"):
+        self.sim = sim
+
+    def mortality_observations(self) -> dict[str, float]:
+        """Mean age-specific risks for the same cohort, before mortality draws."""
+        sim = self.sim
+        count = len(sim.population)
+        risks = {
+            "Unfunded mortality": [sim.death_probability(p.age, funded=False) for p in sim.population],
+            "Public care mortality": [sim.death_probability(p.age) for p in sim.population],
+            "Expected mortality": [sim.individual_death_probability(p) for p in sim.population],
+        }
+        return {name: sum(values) / count if count else float("nan") for name, values in risks.items()}
+
+    def settle_estates(self, dead_ids: set[int]) -> None:
+        sim = self.sim
+        survivors = [p for p in sim.population if p.person_id not in dead_ids]
+        for person in [p for p in sim.population if p.person_id in dead_ids]:
+            for loan in [x for x in sim.loans if x.borrower == person.person_id]:
+                sim.resolve_loan(person, loan, borrower_default=False)
+            heirs = [p for p in survivors if p.parent_id == person.person_id]
+            if heirs:
+                money = sim.accounts[person.account]
+                for heir in heirs:
+                    sim.transfer(person.account, heir.account, money / len(heirs), "Inheritance")
+                    heir.assets += person.assets / len(heirs)
+                for bond in [b for b in sim.bonds if b.holder == person.account]:
+                    for heir in heirs:
+                        sim.bonds.append(replace(bond, holder=heir.account, principal=bond.principal / len(heirs),
+                                                 arrears=bond.arrears / len(heirs)))
+                    sim.bonds.remove(bond)
+            else:
+                sim.flows["Estate revenue"] += sim.transfer(person.account, GOV, sim.accounts[person.account], "Unclaimed estate")
+                sim.public_assets += person.assets
+                # Government-held own bonds are cancelled, not counted as revenue.
+                for bond in [b for b in sim.bonds if b.holder == person.account]:
+                    sim.flows["Estate debt cancellation"] += bond.principal + bond.arrears
+                    sim.bonds.remove(bond)
+            del sim.accounts[person.account]
+        sim.population = survivors
+
+    def advance(self) -> None:
+        """Observe the opening cohort, settle deaths, then age survivors and add births."""
+        sim = self.sim
+        sim.flows.update(self.mortality_observations())
+        dead = {p.person_id for p in sim.population if sim.rng.rand() < sim.individual_death_probability(p)}
+        sim.flows["Deaths"] = len(dead)
+        sim.flows["Observed mortality"] = len(dead) / len(sim.population) if sim.population else 0.0
+        self.settle_estates(dead)
+        newborns = []
+        for p in sim.population:
+            p.age += 1
+            if sim.rng.rand() < age_dependent_birth_prob(p.age, sim.config.birth_prob_max):
+                child = Resident(sim.next_id, 0, p.assets / 2, parent_id=p.person_id,
+                                 healthcare_preference=float(sim.rng.uniform(0.5, 1.5)))
+                sim.next_id += 1
+                p.assets /= 2
+                sim.accounts[child.account] = 0.0
+                sim.transfer(p.account, child.account, sim.accounts[p.account] / 2, "Birth endowment")
+                newborns.append(child)
+        sim.population.extend(newborns)

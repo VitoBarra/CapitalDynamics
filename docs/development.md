@@ -30,6 +30,10 @@ Windows (Python 3.12).
 - `fiscal.py` owns wealth tax collection, budget preparation after mandatory
   debt service, UBI/pension/provider payments, and public investment execution.
   The coordinator retains delegating entry points and annual ordering.
+- `residents.py` owns the shared resident record, re-exported as
+  `monetary.Resident`. `demography.py` owns initial cohort creation, mortality
+  observations, estate settlement, aging, and births, with delegating simulation
+  entry points.
 - `ledger.py` owns deposit transfers, creation/destruction, and the bounded
   transaction journal. It has no simulation or policy dependency. The simulation
   books the matching reserves, debt, equity, and annual flows.
@@ -212,6 +216,29 @@ still contributes to nominal demand even when goods supply is insufficient.
 `buy_capital` remains the shared purchase/accounting operation, and sovereign
 funding stays in `SovereignDebtService`. As with the other sector components,
 direct fiscal calls require caller-side serialization.
+
+## Population and estate boundary
+
+`DemographicSystem` uses the live population, account mapping, contracts, and
+existing simulation RNG. Initial ages and healthcare preferences retain their
+independent seeded streams. Annual updates preserve draw order: observe risks
+for the opening cohort, draw deaths in population order, settle estates, then
+age survivors and draw their births. Preference draws occur only for actual
+newborns, which are appended after the survivor loop and never age in their
+birth year.
+
+Estates resolve household debt before dividing remaining deposits, productive
+capital, bond face value, and coupon arrears among surviving direct children.
+Simultaneously deceased children cannot inherit. Unclaimed cash and capital
+go to government; government bonds in an unclaimed estate are cancelled rather
+than recorded as cash receipts. Empty cohorts retain missing expected-risk
+observations and consume no draws.
+
+Healthcare-specific probabilities stay in the healthcare policy boundary; the
+demographic component consumes those risks without choosing coverage or changing
+healthcare policy. The coordinator retains annual phase ordering and the batch
+lock, while `demographics`, `settle_estates`, and `mortality_observations` remain
+compatible public entry points.
 
 ## Reporting boundaries
 

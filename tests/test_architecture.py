@@ -24,6 +24,8 @@ POLICY_DEPENDENCIES = {
     "sovereign": {"accounts", "bonds", "validation"},
     "household_credit": {"accounts"},
     "fiscal": {"accounts", "budget", "economics"},
+    "residents": set(),
+    "demography": {"accounts", "economics", "residents"},
 }
 
 

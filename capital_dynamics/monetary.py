@@ -6,7 +6,7 @@ bank reserves; broad money is ALL non-bank deposits, including the treasury.
 There is no physical cash, FX, deposit insurance, or automatic bank bailout.
 """
 from collections import deque
-from dataclasses import dataclass, fields, replace
+from dataclasses import fields, replace
 from functools import wraps
 import math
 import random
@@ -20,13 +20,15 @@ from capital_dynamics.bonds import Bond, bond_values
 from capital_dynamics import credit, reporting
 from capital_dynamics.accounts import BANK, GOV, HEALTH, PRODUCER
 from capital_dynamics.config import MonetaryConfig, validate_config
-from capital_dynamics.economics import age_dependent_birth_prob, mortality_probability
+from capital_dynamics.demography import DemographicSystem, initial_population
+from capital_dynamics.economics import mortality_probability
 from capital_dynamics.firms import FirmLoan, FirmMarket
 from capital_dynamics.fiscal import FiscalPolicy
 from capital_dynamics.education import EDUCATION, EducationSystem
 from capital_dynamics.energy import ENERGY, EnergySystem
 from capital_dynamics.ledger import DepositLedger
 from capital_dynamics.household_credit import HouseholdLoanService, Loan
+from capital_dynamics.residents import Resident
 from capital_dynamics.sovereign import SovereignDebtService
 from capital_dynamics.validation import validate_amount, validate_count
 
@@ -58,49 +60,6 @@ def _annual_step(method):
     return guarded
 
 
-@dataclass
-class Resident:
-    person_id: int
-    age: int
-    assets: float
-    parent_id: int | None = None
-    healthcare_preference: float = 1.0
-    healthcare_choice: str = "Public"
-    healthcare_premium: float = 0.0
-    ubi_received: float = 0.0
-    pension_received: float = 0.0
-    income: float = 0.0
-    income_received: float = 0.0
-    tax_paid: float = 0.0
-    interest_paid: float = 0.0
-    consumption_paid: float = 0.0
-    consumption_units: float = 0.0
-    last_disposable_income: float = 0.0
-    last_repayment_income: float = 0.0
-    bank_distribution_received: float = 0.0
-    income_observed: bool = False
-    default_count: int = 0
-    last_default_year: int | None = None
-    employer: int | None = None
-    skill: float = 1.0
-    work_experience: int = 0
-    technology_skill: float = 1.0
-    school_years: float = 0.0
-    university_progress: float = 0.0
-    university_enrolled: bool = False
-    university_decided: bool = False
-    university_completed: bool = False
-    university_stalled: int = 0
-    training_progress: float = 0.0
-    education_teacher: bool = False
-    fulltime_student: bool = False
-    education_track: str = "None"
-
-    @property
-    def account(self):
-        return f"Person {self.person_id}"
-
-
 class MonetarySimulation:
     def __init__(self, config=None, seed=42, history_limit=10000):
         validate_count(seed, "seed", maximum=2**32 - 1)
@@ -118,13 +77,7 @@ class MonetarySimulation:
         self.technology_index = 1.0
         self.technology_breakthroughs = 0
         self.technology_events = deque(maxlen=history_limit)
-        ages, preferences = random.Random(seed), random.Random(seed + 1)
-        self.population = [Resident(i, ages.randint(1, 50), self.config.initial_capacity / self.config.pop_size,
-                                    healthcare_preference=preferences.uniform(0.5, 1.5))
-                           for i in range(self.config.pop_size)]
-        for person in self.population:
-            # Synthetic pre-simulation schooling, independent of wealth.
-            person.school_years = min(12, max(0, person.age - 6))
+        self.population = initial_population(self.config, seed)
         self.ledger = DepositLedger({p.account: self.config.initial_money_per_person for p in self.population})
         self.accounts.update({GOV: 0.0, PRODUCER: self.config.initial_producer_money, HEALTH: 0.0, EDUCATION: 0.0, ENERGY: 0.0})
         self.reserves = self.broad_money + self.config.initial_bank_capital
@@ -155,6 +108,7 @@ class MonetarySimulation:
         self.household_credit = HouseholdLoanService(self)
         self.sovereign = SovereignDebtService(self)
         self.fiscal = FiscalPolicy(self)
+        self.demography = DemographicSystem(self)
         self.market = FirmMarket(self)
         self.education = EducationSystem(self)
         self.energy = EnergySystem(self)
@@ -626,13 +580,7 @@ class MonetarySimulation:
 
     def mortality_observations(self):
         """Mean age-specific risks for the same cohort, before mortality draws."""
-        count = len(self.population)
-        risks = {
-            "Unfunded mortality": [self.death_probability(p.age, funded=False) for p in self.population],
-            "Public care mortality": [self.death_probability(p.age) for p in self.population],
-            "Expected mortality": [self.individual_death_probability(p) for p in self.population],
-        }
-        return {name: sum(values) / count if count else float("nan") for name, values in risks.items()}
+        return self.demography.mortality_observations()
 
     def update_health(self):
         self.flows["Public healthcare users"] = 0
@@ -667,49 +615,10 @@ class MonetarySimulation:
         return reporting.living_standards(self.population, self.trade_price, observed=observed)
 
     def settle_estates(self, dead_ids):
-        survivors = [p for p in self.population if p.person_id not in dead_ids]
-        for person in [p for p in self.population if p.person_id in dead_ids]:
-            for loan in [x for x in self.loans if x.borrower == person.person_id]:
-                self.resolve_loan(person, loan, borrower_default=False)
-            heirs = [p for p in survivors if p.parent_id == person.person_id]
-            if heirs:
-                money = self.accounts[person.account]
-                for heir in heirs:
-                    self.transfer(person.account, heir.account, money / len(heirs), "Inheritance")
-                    heir.assets += person.assets / len(heirs)
-                for bond in [b for b in self.bonds if b.holder == person.account]:
-                    for heir in heirs:
-                        self.bonds.append(replace(bond, holder=heir.account, principal=bond.principal / len(heirs),
-                                                  arrears=bond.arrears / len(heirs)))
-                    self.bonds.remove(bond)
-            else:
-                self.flows["Estate revenue"] += self.transfer(person.account, GOV, self.accounts[person.account], "Unclaimed estate")
-                self.public_assets += person.assets
-                # Government-held own bonds are cancelled, not counted as revenue.
-                for bond in [b for b in self.bonds if b.holder == person.account]:
-                    self.flows["Estate debt cancellation"] += bond.principal + bond.arrears
-                    self.bonds.remove(bond)
-            del self.accounts[person.account]
-        self.population = survivors
+        return self.demography.settle_estates(dead_ids)
 
     def demographics(self):
-        self.flows.update(self.mortality_observations())
-        dead = {p.person_id for p in self.population if self.rng.rand() < self.individual_death_probability(p)}
-        self.flows["Deaths"] = len(dead)
-        self.flows["Observed mortality"] = len(dead) / len(self.population) if self.population else 0.0
-        self.settle_estates(dead)
-        newborns = []
-        for p in self.population:
-            p.age += 1
-            if self.rng.rand() < age_dependent_birth_prob(p.age, self.config.birth_prob_max):
-                child = Resident(self.next_id, 0, p.assets / 2, parent_id=p.person_id,
-                                 healthcare_preference=float(self.rng.uniform(0.5, 1.5)))
-                self.next_id += 1
-                p.assets /= 2
-                self.accounts[child.account] = 0.0
-                self.transfer(p.account, child.account, self.accounts[p.account] / 2, "Birth endowment")
-                newborns.append(child)
-        self.population.extend(newborns)
+        return self.demography.advance()
 
     def reset_flows(self):
         names = ("Money issued", "Loans originated", "Loan interest accrued", "Loan interest paid", "Loan principal repaid",
