@@ -415,3 +415,9 @@ unless unbounded memory use is intentional.
 Energy allocation validates total planned output, total energy demand, and
 prospective supply/index values before changing state or consuming random draws
 or queued shocks. Valid individual numbers do not guarantee finite aggregates.
+It also quotes and validates scarcity prices and quotas before committing the
+allocation. If a quote overflows, pending/active shocks, event retention, supply,
+quotas, and annual flows stay unchanged; any tentative energy RNG draw is restored.
+A corrected retry therefore matches a run without the rejected quote. This
+validation guarantee is local to energy allocation, not rollback for a whole
+annual step or for already completed sector payments.

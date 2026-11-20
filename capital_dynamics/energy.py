@@ -40,28 +40,43 @@ class EnergySystem:
         validate_amount(supply_index, "Energy supply index")
         supply = cfg.energy_supply * supply_index
         validate_amount(supply, "Energy supply")
+        # Quote the entire allocation before committing sector state. A rejected
+        # scarcity quote must not consume a queued shock or a random draw.
+        random_state = self.rng.getstate()
+        try:
+            source = None
+            if self.shock_pending:
+                source = "Queued scenario shock"
+            elif self.shock_remaining == 0 and self.rng.random() < cfg.energy_shock_probability:
+                source = "Random supply shock"
+            remaining = max(self.shock_remaining, cfg.energy_shock_duration) if source else self.shock_remaining
+            active = remaining > 0
+            available = supply * (1 - cfg.energy_shock_severity if active else 1)
+            # A bounded scarcity rule, not an estimated wholesale market model.
+            pressure = min(5, max(0, demand / available - .8)) if available > EPS else (5 if demand > EPS else 0)
+            price = cfg.energy_base_price * (1 + cfg.energy_scarcity_response * pressure)
+            validate_amount(price, "Energy price")
+            scale = min(1, available / demand) if demand > EPS else 1.0
+            quotas = {key: units * cfg.energy_intensity * scale for key, units in plans.items()}
+            for quota in quotas.values():
+                validate_amount(quota, "Energy quotas")
+        except (ValueError, OverflowError) as error:
+            self.rng.setstate(random_state)
+            if isinstance(error, OverflowError):
+                raise ValueError("Energy allocation values must remain finite.") from error
+            raise
+
         self.supply_index = supply_index
-        source = None
-        if self.shock_pending:
-            source = "Queued scenario shock"
-        elif self.shock_remaining == 0 and self.rng.random() < cfg.energy_shock_probability:
-            source = "Random supply shock"
+        self.shock_remaining = remaining - int(active)
+        self.shock_pending = False
+        self.available = available
+        self.price = price
+        self.quotas = quotas
+        self.used = 0.0
         if source:
-            self.shock_remaining = max(self.shock_remaining, cfg.energy_shock_duration)
             self.events.append({"Year": sim.step_count + 1, "Source": source,
                                 "Supply loss fraction": cfg.energy_shock_severity,
                                 "Duration": cfg.energy_shock_duration})
-        self.shock_pending = False
-        active = self.shock_remaining > 0
-        self.available = supply * (1 - cfg.energy_shock_severity if active else 1)
-        if active:
-            self.shock_remaining -= 1
-        # A bounded scarcity rule, not an estimated wholesale market model.
-        pressure = min(5, max(0, demand / self.available - .8)) if self.available > EPS else (5 if demand > EPS else 0)
-        self.price = cfg.energy_base_price * (1 + cfg.energy_scarcity_response * pressure)
-        scale = min(1, self.available / demand) if demand > EPS else 1.0
-        self.quotas = {key: units * cfg.energy_intensity * scale for key, units in plans.items()}
-        self.used = 0.0
         sim.flows["Energy available"] = self.available
         sim.flows["Energy demand"] = demand
         sim.flows["Energy rationing"] = max(0, demand - self.available)

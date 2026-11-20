@@ -212,6 +212,57 @@ class RequestValidationTests(unittest.TestCase):
             sim.energy.allocate({0: 1})
         self.assertEqual(self.state(sim), before)
 
+    def test_overflowing_energy_quotes_preserve_queued_random_and_active_shocks(self):
+        for source in ("queued", "random", "active"):
+            with self.subTest(source=source):
+                config = MonetaryConfig(
+                    pop_size=3, energy_base_price=1e308, energy_supply=20,
+                    energy_supply_growth=.1, energy_shock_probability=1,
+                )
+                sim, control = MonetarySimulation(config), MonetarySimulation(config)
+                for economy in (sim, control):
+                    economy.energy.shock_pending = source == "queued"
+                    economy.energy.shock_remaining = 2 if source == "active" else 0
+                before = self.state(sim)
+                with self.assertRaisesRegex(ValueError, "Energy price"):
+                    sim.energy.allocate({0: 1000, 1: 2})
+                self.assertEqual(self.state(sim), before)
+                self.assertFalse(sim.failed)
+
+                # A corrected retry must match an economy that never attempted
+                # the rejected quote, including its next random shock draw.
+                for economy in (sim, control):
+                    economy.update_policy(energy_base_price=.2)
+                    economy.energy.allocate({0: 1000, 1: 2})
+                self.assertEqual(self.state(sim), self.state(control))
+
+    def test_energy_quote_arithmetic_overflow_becomes_value_error_without_mutation(self):
+        sim = MonetarySimulation(MonetaryConfig(
+            pop_size=3, energy_scarcity_response=10 ** 1000,
+            energy_shock_probability=1,
+        ))
+        before = self.state(sim)
+        with self.assertRaisesRegex(ValueError, "Energy allocation values"):
+            sim.energy.allocate({0: 1000})
+        self.assertEqual(self.state(sim), before)
+
+    def test_large_finite_energy_quote_is_not_rejected_when_scarcity_is_zero(self):
+        sim = MonetarySimulation(MonetaryConfig(pop_size=3, energy_base_price=1e308))
+        sim.energy.allocate({0: 1})
+        self.assertEqual(sim.energy.price, 1e308)
+        self.assertEqual(sim.energy.quotas[0], .25)
+
+    def test_overflowing_energy_bill_does_not_deliver_energy_or_mutate_accounts(self):
+        sim = MonetarySimulation(MonetaryConfig(
+            pop_size=3, energy_supply=10, energy_intensity=1,
+            energy_base_price=1e308, energy_scarcity_response=0,
+        ))
+        sim.energy.allocate({0: 3})
+        before = self.state(sim)
+        with self.assertRaises(ValueError):
+            sim.energy.purchase(sim.market.firms[0], 3)
+        self.assertEqual(self.state(sim), before)
+
     def test_overflowing_total_offers_are_rejected_before_market_mutation(self):
         sim = self.economy()
         first, second = sim.population[:2]
