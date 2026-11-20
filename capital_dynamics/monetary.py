@@ -6,15 +6,16 @@ bank reserves; broad money is ALL non-bank deposits, including the treasury.
 There is no physical cash, FX, deposit insurance, or automatic bank bailout.
 """
 from collections import deque
-from dataclasses import asdict, dataclass, fields, replace
+from dataclasses import dataclass, fields, replace
 import math
 import random
 from typing import Any
 
 import numpy as np
 
-from capital_dynamics.budget import ALLOCATION_FIELDS, allocate, validate_allocations
+from capital_dynamics.budget import ALLOCATION_FIELDS, allocate
 from capital_dynamics.calibration import RELATIVE_LOW_INCOME_FRACTION
+from capital_dynamics.config import MonetaryConfig, validate_config
 from capital_dynamics.economics import age_dependent_birth_prob, gini_coefficient, mortality_probability, wealth_tax_rates
 from capital_dynamics.firms import FirmLoan, FirmMarket
 from capital_dynamics.education import EDUCATION, EducationSystem
@@ -22,137 +23,6 @@ from capital_dynamics.energy import ENERGY, EnergySystem
 
 EPS = 1e-9
 GOV, PRODUCER, HEALTH, BANK = "Government", "Production", "Healthcare", "Bank"
-
-
-@dataclass(frozen=True)
-class MonetaryConfig:
-    # Monetary amounts are euros; capital and goods have separate real units.
-    pop_size: int = 100
-    initial_money_per_person: float = 1.0
-    initial_capacity: float = 200.0
-    tau_base: float = 0.0
-    tau_max: float = 0.6
-    tau_gamma: float = 2.0
-    ubi_budget_fraction: float = 0.25
-    pension_budget_fraction: float = 0.2
-    healthcare_spending_fraction: float = 0.25
-    investment_budget_fraction: float = 0.15
-    education_budget_fraction: float = 0.10
-    teacher_salary: float = 0.5
-    students_per_teacher: float = 15.0
-    education_cost_per_student: float = 0.1
-    education_materials_fraction: float = 0.3
-    school_skill_gain: float = 0.03
-    university_enrollment_fraction: float = 0.3
-    university_duration: int = 3
-    university_skill_gain: float = 0.4
-    retraining_participation: float = 0.3
-    retraining_duration: int = 2
-    retraining_skill_gain: float = 0.15
-    skill_depreciation: float = 0.005
-    work_skill_gain: float = 0.02
-    work_technology_learning: float = 0.10
-    skill_ceiling: float = 3.0
-    skill_productivity_effect: float = 0.5
-    skill_wage_premium: float = 0.4
-    technology_skill_penalty: float = 0.2
-    energy_supply: float = 30.0
-    energy_supply_growth: float = 0.0
-    energy_intensity: float = 0.25
-    energy_base_price: float = 0.2
-    energy_scarcity_response: float = 2.0
-    energy_income_fraction: float = 0.8
-    energy_shock_probability: float = 0.05
-    energy_shock_severity: float = 0.5
-    energy_shock_duration: int = 2
-    retirement_age: int = 65
-    pension_per_person: float = 0.02
-    delta: float = 0.0005
-    base_eff: float = 0.3
-    investment_risk: float = 0.15
-    failed_investment_loss: float = 0.1
-    birth_prob_max: float = 0.03
-    death_base_prob: float = 0.0002
-    aging_risk_start: int = 50
-    aging_risk_rate: float = 0.003
-    mortality_doubling_years: float = 7.0
-    healthcare_effectiveness: float = 10.0
-    healthcare_response_rate: float = 0.1
-    mortality_floor_fraction: float = 0.2
-    healthcare_choice_mode: str = "Adaptive"
-    private_healthcare_premium: float = 0.008
-    private_healthcare_age_loading: float = 1.0
-    private_healthcare_mortality_factor: float = 0.5
-    private_healthcare_max_wealth_fraction: float = 0.2
-    healthcare_choice_priority: float = 4.0
-    initial_producer_money: float = 100.0
-    initial_bank_capital: float = 20.0
-    productivity: float = 2.0
-    productivity_growth: float = 0.01
-    technology_breakthrough_probability: float = 0.05
-    technology_gain_min: float = 0.02
-    technology_gain_max: float = 0.10
-    firm_count: int = 5
-    firm_productivity_dispersion: float = 0.15
-    initial_demand_fraction: float = 0.65
-    demand_adaptation: float = 0.4
-    inventory_target: float = 0.15
-    inventory_spoilage: float = 0.1
-    price_competition: float = 2.0
-    firm_markup: float = 0.1
-    wage_inflation_indexation: float = 0.5
-    wage_productivity_share: float = 0.5
-    wage_bargaining_strength: float = 0.1
-    target_unemployment: float = 0.06
-    research_spending_fraction: float = 0.03
-    research_effectiveness: float = 2.0
-    technology_adoption_rate: float = 0.2
-    research_adoption_effectiveness: float = 2.0
-    firm_entry_fraction: float = 0.02
-    firm_failure_years: int = 3
-    business_lending: bool = False
-    firm_credit_limit: float = 0.5
-    firm_loan_term: int = 3
-    consumption_fraction: float = 0.35
-    wage_fraction: float = 0.5
-    producer_dividend_fraction: float = 0.3
-    private_investment_fraction: float = 0.05
-    inflation_response: float = 0.1
-    policy_rate: float = 0.02
-    loan_spread: float = 0.03
-    lending_enabled: bool = False
-    loan_term: int = 10
-    loan_demand: float = 0.1
-    borrowing_limit: float = 1.0
-    debt_service_limit: float = 0.35
-    income_stress_fraction: float = 0.2
-    loan_rate_stress: float = 0.02
-    borrower_risk_spread: float = 0.03
-    collateral_recovery_haircut: float = 0.25
-    default_cooldown: int = 3
-    capital_ratio: float = 0.1
-    reserve_ratio: float = 0.1
-    default_after: int = 3
-    bank_dividend_fraction: float = 0.25
-    government_borrowing: bool = False
-    borrowing_target: float = 2.0
-    debt_ceiling: float = 100.0
-    bond_rate: float = 0.03
-    bond_term: int = 10
-    bond_purchase_fraction: float = 0.05
-    bank_bond_fraction: float = 0.25
-    sovereign_base_spread: float = 0.005
-    sovereign_debt_sensitivity: float = 0.02
-    sovereign_arrears_sensitivity: float = 0.1
-    sovereign_default_penalty: float = 0.08
-    sovereign_reputation_recovery: float = 0.1
-    sovereign_risk_aversion: float = 5.0
-    sovereign_exclusion_years: int = 3
-    monetary_financing: bool = False
-    issuance_per_step: float = 0.0
-    money_cap: float = 0.0  # Zero means disabled, not a zero-money economy.
-    money_cap_type: str = "Base money"
-    index_pensions: bool = False
 
 
 @dataclass
@@ -222,61 +92,9 @@ class Bond:
     last_coupon_year: int = 0
 
 
-def validate_config(config):
-    defaults = MonetaryConfig()
-    initial = {"pop_size", "loan_term", "bond_term", "default_after", "retirement_age", "aging_risk_start",
-               "default_cooldown", "sovereign_exclusion_years", "firm_count", "firm_failure_years", "firm_loan_term",
-               "university_duration", "retraining_duration", "energy_shock_duration"}
-    fractions = {"consumption_fraction", "wage_fraction", "producer_dividend_fraction", "private_investment_fraction",
-                 "inflation_response", "loan_demand", "capital_ratio", "reserve_ratio", "bank_dividend_fraction",
-                 "bond_purchase_fraction", "bank_bond_fraction", "delta", "investment_risk",
-                 "failed_investment_loss", "death_base_prob", "birth_prob_max", "healthcare_response_rate",
-                 "mortality_floor_fraction", "private_healthcare_mortality_factor", "private_healthcare_max_wealth_fraction",
-                 "tau_base", "tau_max", "debt_service_limit", "income_stress_fraction", "collateral_recovery_haircut",
-                 "sovereign_reputation_recovery", "productivity_growth",
-                 "technology_breakthrough_probability", "technology_gain_min", "technology_gain_max",
-                 "firm_productivity_dispersion", "initial_demand_fraction", "demand_adaptation",
-                 "inventory_target", "inventory_spoilage", "wage_inflation_indexation", "wage_productivity_share",
-                 "wage_bargaining_strength", "target_unemployment", "research_spending_fraction",
-                 "technology_adoption_rate", "firm_entry_fraction", "education_materials_fraction",
-                 "school_skill_gain", "university_enrollment_fraction", "retraining_participation",
-                 "skill_depreciation", "technology_skill_penalty", "work_technology_learning",
-                 "energy_supply_growth", "energy_income_fraction", "energy_shock_probability", "energy_shock_severity"}
-    for name, value in asdict(config).items():
-        expected = getattr(defaults, name)
-        if isinstance(expected, bool) and not isinstance(value, bool):
-            raise ValueError(f"{name} must be true or false.")
-        if not isinstance(expected, (bool, str)) and isinstance(value, (bool, str)):
-            raise ValueError(f"{name} must be numeric.")
-        if isinstance(value, (str, bool)):
-            continue
-        if not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
-            raise ValueError(f"{name} must be a finite non-negative number.")
-        if name in fractions and value > 1:
-            raise ValueError(f"{name} must be between zero and one.")
-        if name in initial and (not isinstance(value, int) or isinstance(value, bool)):
-            raise ValueError(f"{name} must be a whole number.")
-    for name in ("pop_size", "loan_term", "bond_term", "default_after", "initial_money_per_person", "mortality_doubling_years", "tau_gamma",
-                 "firm_count", "firm_failure_years", "firm_loan_term", "university_duration", "retraining_duration",
-                 "teacher_salary", "students_per_teacher", "education_cost_per_student", "energy_base_price", "energy_shock_duration"):
-        if getattr(config, name) <= 0:
-            raise ValueError(f"{name} must be positive.")
-    if config.tau_base > config.tau_max:
-        raise ValueError("The maximum tax rate must be at least the minimum tax rate.")
-    if config.technology_gain_min > config.technology_gain_max:
-        raise ValueError("The maximum technology gain must be at least the minimum gain.")
-    if config.skill_ceiling < 1:
-        raise ValueError("The skill ceiling must be at least the baseline skill of one.")
-    if config.money_cap_type not in {"Base money", "Broad money"}:
-        raise ValueError("Choose a valid money-cap regime.")
-    if config.healthcare_choice_mode not in {"Adaptive", "Public only", "Private if affordable"}:
-        raise ValueError("Choose a valid healthcare strategy.")
-    validate_allocations([getattr(config, name) for name in ALLOCATION_FIELDS])
-
-
 class MonetarySimulation:
     def __init__(self, config=None, seed=42, history_limit=10000):
-        self.config = config or MonetaryConfig()
+        self.config = MonetaryConfig() if config is None else config
         validate_config(self.config)
         self.initial_config = self.config
         self.seed = seed
@@ -1148,10 +966,10 @@ class MonetarySimulation:
         candidate = replace(self.config, **changes)
         validate_config(candidate)
         old = self.config
-        self.config = candidate
-        if candidate.money_cap and self.capped_supply > candidate.money_cap + EPS:
-            self.config = old
+        capped_supply = self.reserves if candidate.money_cap_type == "Base money" else self.broad_money
+        if candidate.money_cap and capped_supply > candidate.money_cap + EPS:
             raise ValueError("Cap is below existing supply. Existing money cannot be clipped; choose a higher cap.")
+        self.config = candidate
         if candidate.wage_fraction != old.wage_fraction:
             for f in self.market.active:
                 f.wage = (f.wage * candidate.wage_fraction / old.wage_fraction if old.wage_fraction
