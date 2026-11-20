@@ -24,6 +24,7 @@ from capital_dynamics.firms import FirmLoan, FirmMarket
 from capital_dynamics.education import EDUCATION, EducationSystem
 from capital_dynamics.energy import ENERGY, EnergySystem
 from capital_dynamics.ledger import DepositLedger
+from capital_dynamics.validation import validate_amount, validate_count
 
 EPS = 1e-9
 
@@ -106,6 +107,9 @@ class Bond:
 
 class MonetarySimulation:
     def __init__(self, config=None, seed=42, history_limit=10000):
+        validate_count(seed, "seed", maximum=2**32 - 1)
+        if history_limit is not None:
+            validate_count(history_limit, "history_limit")
         self._lock = RLock()
         self.config = MonetaryConfig() if config is None else config
         validate_config(self.config)
@@ -389,8 +393,7 @@ class MonetarySimulation:
         return max(0, min(capital, liquidity, cap))
 
     def issue_money(self, amount):
-        if not math.isfinite(amount) or amount < 0:
-            raise ValueError("Issuance must be finite and non-negative.")
+        validate_amount(amount, "Issuance")
         issued = min(amount, self.money_room())
         self.ledger.credit(GOV, issued, "Monetary authority",
                            "Fiat grant (not tax or bond revenue)", step=self.step_count + 1)
@@ -399,8 +402,7 @@ class MonetarySimulation:
         return issued
 
     def originate_loan(self, person, requested):
-        if not math.isfinite(requested) or requested < 0:
-            raise ValueError("Loan requests must be finite and non-negative.")
+        validate_amount(requested, "Loan requests")
         room, rate, score = self.loan_quote(person)
         amount = min(requested, room, self.credit_room())
         if amount <= EPS:
@@ -418,8 +420,7 @@ class MonetarySimulation:
 
     def originate_firm_loan(self, firm, requested):
         """Working capital needs past sales and positive operating margin."""
-        if not math.isfinite(requested) or requested < 0:
-            raise ValueError("Business loan requests must be finite and non-negative.")
+        validate_amount(requested, "Business loan requests")
         loans = [x for x in self.firm_loans if x.borrower == firm.firm_id]
         if (not self.config.business_lending or not firm.active or firm.last_profit <= 0
                 or any(x.missed or x.arrears > EPS for x in loans)):
@@ -466,7 +467,6 @@ class MonetarySimulation:
             elif loan.missed >= self.config.default_after or loan.maturity <= year:
                 self.market.fail(firm)
                 # Failure resolves all this firm's loans in one operation.
-        return
 
     def resolve_firm_debt(self, firm):
         for loan in [x for x in self.firm_loans if x.borrower == firm.firm_id]:
@@ -561,8 +561,7 @@ class MonetarySimulation:
                 self.loans.remove(loan)
 
     def sell_bond(self, holder, requested, *, refinance=False):
-        if not math.isfinite(requested) or requested < 0:
-            raise ValueError("Bond purchases must be finite and non-negative.")
+        validate_amount(requested, "Bond purchases")
         if not self.sovereign_market_access:
             return 0.0
         year = self.step_count + 1
@@ -1040,6 +1039,7 @@ class MonetarySimulation:
 
     @_synchronized
     def advance(self, steps=1):
+        validate_count(steps, "steps")
         for _ in range(steps):
             if not self.step():
                 break

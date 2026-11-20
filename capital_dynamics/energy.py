@@ -5,10 +5,10 @@ Energy is neither stored nor part of goods inventories. Provider receipts stay
 in deposits or are recycled as household resource income; none is new money.
 """
 from collections import deque
-import math
 import random
 
 from capital_dynamics.accounts import ENERGY
+from capital_dynamics.validation import validate_amount
 
 EPS = 1e-9
 
@@ -29,8 +29,8 @@ class EnergySystem:
     def allocate(self, plans):
         """Reserve supply pro rata before recruiting; unused quotas are curtailed."""
         sim, cfg = self.sim, self.sim.config
-        if any(not math.isfinite(value) or value < 0 for value in plans.values()):
-            raise ValueError("Energy production plans must be finite and non-negative.")
+        for value in plans.values():
+            validate_amount(value, "Energy production plans")
         self.supply_index *= 1 + cfg.energy_supply_growth
         source = None
         if self.shock_pending:
@@ -68,8 +68,7 @@ class EnergySystem:
 
     def purchase(self, firm, units):
         sim = self.sim
-        if not math.isfinite(units) or units < 0:
-            raise ValueError("Energy purchases must be finite and non-negative.")
+        validate_amount(units, "Energy purchases")
         request = min(max(0, units), self.quotas.get(firm.firm_id, 0),
                       max(0, self.available - self.used))
         paid = sim.transfer(firm.account, ENERGY, request * self.price, "Production energy")

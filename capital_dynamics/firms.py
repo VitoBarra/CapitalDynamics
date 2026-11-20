@@ -9,6 +9,7 @@ import math
 import random
 
 from capital_dynamics.accounts import PRODUCER as HOLDING
+from capital_dynamics.validation import validate_amount
 
 EPS = 1e-9
 
@@ -197,7 +198,9 @@ class FirmMarket:
                 potential += productivity * sim.education.worker_multiplier(person, f)
             if not proposed:
                 continue
-            wage_for = lambda p: f.wage * (1 + cfg.skill_wage_premium * (p.skill - 1))
+            def wage_for(person, *, firm=f):
+                return firm.wage * (1 + cfg.skill_wage_premium * (person.skill - 1))
+
             need = max(0, sum(wage_for(p) for p in proposed) + min(planned, potential) * energy_unit_cost - sim.accounts[f.account])
             sim.originate_firm_loan(f, need)
             hired, potential = [], 0.0
@@ -274,8 +277,11 @@ class FirmMarket:
         by the aggregate price index to obtain physical goods.
         """
         sim, cfg = self.sim, self.sim.config
+        for amount in offers.values():
+            validate_amount(amount, "Goods purchase offers")
         offers = {account: min(max(0, amount), sim.accounts[account]) for account, amount in offers.items()}
         budget = sum(offers.values())
+        validate_amount(budget, "Total goods purchase offers")
         if budget <= EPS:
             return {account: (0.0, 0.0) for account in offers}
         active = self.active

@@ -2,7 +2,7 @@ from dataclasses import replace
 import math
 import unittest
 
-from capital_dynamics.monetary import GOV, PRODUCER, MonetaryConfig, MonetarySimulation
+from capital_dynamics.monetary import PRODUCER, MonetaryConfig, MonetarySimulation
 
 
 class FirmMarketTests(unittest.TestCase):

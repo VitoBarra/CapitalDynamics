@@ -5,7 +5,7 @@ import unittest
 
 import numpy as np
 
-from capital_dynamics.monetary import GOV, PRODUCER, MonetaryConfig, MonetarySimulation
+from capital_dynamics.monetary import MonetaryConfig, MonetarySimulation
 
 
 class ModelValidationTests(unittest.TestCase):

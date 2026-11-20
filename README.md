@@ -17,7 +17,7 @@ Open http://localhost:8501 in your browser. Stop the container with `Ctrl+C`. If
 
 ### Local Python
 
-Requires Python 3.10+ and internet access to install dependencies. On Windows, from PowerShell:
+Requires Python 3.11+ and internet access to install dependencies. On Windows, from PowerShell:
 
 ```powershell
 py -m venv .venv
@@ -26,6 +26,11 @@ py -m venv .venv
 ```
 
 Run tests with `.\.venv\Scripts\python -m unittest discover -s tests -v`.
+
+For development checks, install `requirements-dev.txt` and run
+`python -m ruff check .` followed by the test command above.
+See [development guidelines](docs/development.md). GitHub Actions runs lint and
+the regression suite on Linux and Windows.
 
 ### Docker with Make
 

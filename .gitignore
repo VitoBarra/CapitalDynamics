@@ -4,5 +4,6 @@ env.local
 .env.local
 
 __pycache__/
+.ruff_cache/
 .venv/
 venv/

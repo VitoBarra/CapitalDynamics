@@ -1,14 +1,21 @@
 # Development and design
 
-Run the regression suite from the repository root:
+Use Python 3.11 or newer (required by Streamlit). Run the development checks
+from the repository root:
 
 ```sh
-python -m pip install -r requirements.txt
+python -m pip install -r requirements-dev.txt
+python -m ruff check .
 python -m unittest discover -s tests -v
 ```
 
 The tests use the standard library's `unittest`, including Streamlit application
 tests. No separate test runner is required.
+Ruff checks syntax errors, unused imports, and common correctness traps without
+requiring a repository-wide formatting rewrite. Its version is pinned in
+`requirements-dev.txt`; runtime dependencies remain separate in `requirements.txt`.
+GitHub Actions runs these same commands on Linux (Python 3.11 and 3.12) and
+Windows (Python 3.12).
 
 ## Responsibility boundaries
 
@@ -88,3 +95,15 @@ of substituting artificial zeros.
 
 Reporting does not acquire a simulation lock or promise a concurrent snapshot.
 Call it between mutations, or under the simulation's existing batch lock.
+
+## Public input validation
+
+`validation.py` supplies shared amount and count checks. Invalid monetary or
+physical requests raise `ValueError` before changing state; booleans are not
+numeric requests. Transfers retain their small rounding tolerance.
+
+Simulation seeds must be integers in NumPy's range, `0` through `2**32 - 1`.
+Batch sizes must be non-negative integers; `advance(0)` is a no-op. History
+and journal limits accept non-negative integers, with `0` disabling retention
+and `None` allowing unbounded retention. Avoid `None` for long-running sessions
+unless unbounded memory use is intentional.

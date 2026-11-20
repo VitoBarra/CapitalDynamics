@@ -192,7 +192,9 @@ class MonetaryAppTests(unittest.TestCase):
 
         app = self.app()
         self.assertIn('Living standards and income', [h.value for h in app.header])
-        metric = lambda label: next(item for item in app.metric if item.label == label)
+        def metric(label):
+            return next(item for item in app.metric if item.label == label)
+
         self.assertEqual(metric('Median disposable income').value, 'Not recorded')
         self.assertEqual(metric('Pension replacement ratio').value, 'Not recorded')
         self.assertEqual(app.number_input(key='m_debt_service_limit').value, 35)
