@@ -22,6 +22,7 @@ POLICY_DEPENDENCIES = {
     "ledger": {"validation"},
     "calibration": set(),
     "sovereign": {"accounts", "bonds", "validation"},
+    "household_credit": {"accounts"},
 }
 
 

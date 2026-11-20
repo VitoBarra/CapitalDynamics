@@ -32,8 +32,11 @@ Windows (Python 3.12).
   books the matching reserves, debt, equity, and annual flows.
 - `credit.py` owns pure household risk scoring and underwriting. It accepts an
   immutable borrower observation and configuration, not the mutable simulation.
-  The coordinator collects observations and retains bank-wide limits, contract
-  creation, payments, defaults, and collateral liquidation.
+  The coordinator collects observations and retains bank-wide limits and
+  contract creation.
+- `household_credit.py` owns the household loan contract, repayment servicing,
+  collateral liquidation, and residual write-offs/default recording. The
+  simulation re-exports `Loan` and retains delegating servicing entry points.
 - `bonds.py` owns the bond contract and pure discounted valuation. The simulation
   supplies the valuation year and market yield; the sovereign service owns
   issuance, coupon accrual, payments, and risk policy. `monetary.Bond` remains available.
@@ -161,6 +164,28 @@ equity, income, and flow entries. The component does not introduce another lock
 or attempt rollback: annual updates and intervention requests remain protected
 by the coordinator's batch lock. Direct low-level service calls require the
 same caller-side serialization as other sector operations.
+
+## Household loan servicing boundary
+
+`HouseholdLoanService` services the coordinator's live loans rather than keeping
+an independent contract list. The annual coordinator invokes servicing in the
+same position as before: after production and before taxes and government
+funding. New loans are not serviced in their issuance year. Interest is paid
+before principal, and missed payments reset only after successful servicing.
+
+Recovery sells bonds and productive assets at the configured haircut, limited by
+the production holding sector's deposits. Bond face value and coupon arrears
+transfer to the buyer without changing sovereign debt; capital changes ownership
+without disappearing. Collected loan payments destroy deposits through the
+existing bank payment operation. Residual losses are journaled as non-cash
+write-offs, not payments.
+
+Estate settlement uses the same resolution path with `borrower_default=False`,
+so death does not increment the resident's default history. The coordinator
+retains underwriting observations, origination/bank-wide capacity checks, and
+the batch lock; pure eligibility/rate calculations remain in `credit.py`.
+Direct servicing calls, like other sector workflows, require caller-side
+serialization.
 
 ## Reporting boundaries
 

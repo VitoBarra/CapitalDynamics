@@ -25,6 +25,7 @@ from capital_dynamics.firms import FirmLoan, FirmMarket
 from capital_dynamics.education import EDUCATION, EducationSystem
 from capital_dynamics.energy import ENERGY, EnergySystem
 from capital_dynamics.ledger import DepositLedger
+from capital_dynamics.household_credit import HouseholdLoanService, Loan
 from capital_dynamics.sovereign import SovereignDebtService
 from capital_dynamics.validation import validate_amount, validate_count
 
@@ -99,19 +100,6 @@ class Resident:
         return f"Person {self.person_id}"
 
 
-@dataclass
-class Loan:
-    borrower: int
-    principal: float
-    installment: float
-    rate: float
-    issued: int
-    maturity: int
-    missed: int = 0
-    arrears: float = 0.0
-    risk_score: float = 0.0
-
-
 class MonetarySimulation:
     def __init__(self, config=None, seed=42, history_limit=10000):
         validate_count(seed, "seed", maximum=2**32 - 1)
@@ -163,6 +151,7 @@ class MonetarySimulation:
         self.mortality_multiplier = 1.0
         self.policy_changes = deque(maxlen=1000)
         self.history = deque(maxlen=history_limit)
+        self.household_credit = HouseholdLoanService(self)
         self.sovereign = SovereignDebtService(self)
         self.market = FirmMarket(self)
         self.education = EducationSystem(self)
@@ -480,82 +469,18 @@ class MonetarySimulation:
             self.firm_loans.remove(loan)
 
     def pay_loan(self, person, loan, principal_due):
-        interest = self.bank_payment(person.account, loan.arrears, "Loan interest")
-        loan.arrears -= interest
-        person.interest_paid += interest
-        principal = self.bank_payment(person.account, min(loan.principal, principal_due), "Loan principal repayment destroys deposits")
-        loan.principal -= principal
-        self.flows["Loan interest paid"] += interest
-        self.flows["Loan principal repaid"] += principal
-        return principal
+        return self.household_credit.pay_loan(person, loan, principal_due)
 
     def liquidate_collateral(self, person, needed):
         """Liquidity-constrained sale, not destruction of capital or money."""
-        proceeds = 0.0
-        recovery = 1 - self.config.collateral_recovery_haircut
-        if recovery <= 0:
-            return proceeds
-        for bond in [bond for bond in self.bonds if bond.holder == person.account]:
-            if needed - proceeds <= EPS:
-                break
-            liquidation_value = self.bond_market_value(bond) * recovery
-            paid = self.transfer(PRODUCER, person.account, min(needed - proceeds, liquidation_value),
-                                 "Collateral bond liquidation")
-            if paid:
-                fraction = min(1, paid / liquidation_value)
-                face, arrears = bond.principal * fraction, bond.arrears * fraction
-                self.bonds.append(replace(bond, holder=PRODUCER, principal=face, arrears=arrears))
-                bond.principal = max(0, bond.principal - face)
-                bond.arrears = max(0, bond.arrears - arrears)
-                if bond.principal + bond.arrears <= EPS:
-                    self.bonds.remove(bond)
-                proceeds += paid
-        paid = self.transfer(PRODUCER, person.account,
-                             min(max(0, needed - proceeds), person.assets * self.price * recovery),
-                             "Collateral capital liquidation")
-        units = min(person.assets, paid / (self.price * recovery))
-        person.assets -= units
-        self.producer_assets += units
-        return proceeds + paid
+        return self.household_credit.liquidate_collateral(person, needed)
 
     def resolve_loan(self, person, loan, *, borrower_default=True):
         """Collect available cash and collateral before writing off residual debt."""
-        exposure = loan.principal + loan.arrears
-        needed = max(0, exposure - self.accounts[person.account])
-        self.liquidate_collateral(person, needed)
-        before = self.accounts[person.account]
-        self.pay_loan(person, loan, loan.principal)
-        recovered = before - self.accounts[person.account]
-        self.flows["Loan recoveries"] += recovered
-        loss = loan.principal + loan.arrears
-        self.flows["Loan defaults"] += loss
-        self.flows["Loan principal losses"] += loan.principal
-        self.log(person.account, BANK, loss, "Residual debt written off after recovery (non-cash)")
-        self.loans.remove(loan)
-        if borrower_default:
-            person.default_count += 1
-            person.last_default_year = self.step_count + 1
-            self.flows["Defaulted loans"] += 1
+        return self.household_credit.resolve_loan(person, loan, borrower_default=borrower_default)
 
     def service_loans(self):
-        people = {p.person_id: p for p in self.population}
-        for loan in list(self.loans):
-            if loan.issued >= self.step_count + 1:
-                continue
-            person = people[loan.borrower]
-            interest = loan.principal * loan.rate
-            # Accrued unpaid interest is a bank asset and borrower liability.
-            loan.arrears += interest
-            self.flows["Loan interest accrued"] += interest
-            matured = self.step_count + 1 >= loan.maturity
-            due = loan.principal if matured else min(loan.principal, loan.installment)
-            repaid = self.pay_loan(person, loan, due)
-            missed = repaid + EPS < due or loan.arrears > EPS
-            loan.missed = loan.missed + 1 if missed else 0
-            if (matured and missed) or loan.missed >= self.config.default_after:
-                self.resolve_loan(person, loan)
-            elif loan.principal + loan.arrears <= EPS:
-                self.loans.remove(loan)
+        return self.household_credit.service_loans()
 
     def sell_bond(self, holder, requested, *, refinance=False):
         return self.sovereign.sell_bond(holder, requested, refinance=refinance)
