@@ -30,6 +30,10 @@ Windows (Python 3.12).
 - `ledger.py` owns deposit transfers, creation/destruction, and the bounded
   transaction journal. It has no simulation or policy dependency. The simulation
   books the matching reserves, debt, equity, and annual flows.
+- `credit.py` owns pure household risk scoring and underwriting. It accepts an
+  immutable borrower observation and configuration, not the mutable simulation.
+  The coordinator collects observations and retains bank-wide limits, contract
+  creation, payments, defaults, and collateral liquidation.
 - `reporting.py` owns read-only history snapshots, sector balance sheets, resident
   exports, and living-standard statistics. `accounts.py` supplies shared
   institutional account names, re-exported from their original modules.
@@ -95,6 +99,24 @@ of substituting artificial zeros.
 
 Reporting does not acquire a simulation lock or promise a concurrent snapshot.
 Call it between mutations, or under the simulation's existing batch lock.
+
+## Household underwriting
+
+`BorrowerState` is a frozen observation of income, collateral room, existing
+debt service, eligibility, and default history. `credit.risk_score` and
+`credit.loan_quote` use only that observation and immutable configuration;
+they do not access accounts, draw randomness, or change contracts.
+
+`MonetarySimulation.borrower_risk` and `.loan_quote` retain the public entry
+points and collect current observations. Quotes return `(room, rate, score)`;
+the year is the proposed issuance year (`step_count + 1`), including at startup.
+Cooldown exclusion includes its final year. A rejected borrower still receives
+the modeled rate and score, but has zero borrowing room.
+
+Borrower room is not bank lending capacity. Origination separately enforces
+capital, reserves, and money caps before creating deposits and contracts.
+Keep these responsibilities separate when changing credit policy; unit tests
+can exercise underwriting without constructing an economy.
 
 ## Public input validation
 

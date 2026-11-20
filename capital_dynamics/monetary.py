@@ -16,7 +16,7 @@ from typing import Any
 import numpy as np
 
 from capital_dynamics.budget import ALLOCATION_FIELDS, allocate
-from capital_dynamics import reporting
+from capital_dynamics import credit, reporting
 from capital_dynamics.accounts import BANK, GOV, HEALTH, PRODUCER
 from capital_dynamics.config import MonetaryConfig, validate_config
 from capital_dynamics.economics import age_dependent_birth_prob, mortality_probability, wealth_tax_rates
@@ -344,31 +344,27 @@ class MonetarySimulation:
                    + loan.arrears + loan.principal * (loan.rate + self.config.loan_rate_stress)
                    for loan in self.loans if loan.borrower == person.person_id)
 
-    def borrower_risk(self, person):
-        """Transparent bounded heuristic, not a fitted probability of default."""
-        collateral_limit = self.borrowing_room(person) + self.debt(person)
-        leverage = self.debt(person) / collateral_limit if collateral_limit else 0.0
-        income = self.verified_income(person)
-        capacity = income * (1 - self.config.income_stress_fraction) * self.config.debt_service_limit
-        commitments = self.scheduled_debt_service(person)
-        burden = min(1, commitments / capacity) if capacity else float(commitments > 0)
-        history = min(1, person.default_count / 3)
-        return min(1.0, .5 * leverage + .3 * burden + .2 * history)
+    def _borrower_state(self, person: Resident) -> credit.BorrowerState:
+        """Collect observed facts without giving underwriting mutable state."""
+        return credit.BorrowerState(
+            age=person.age,
+            fulltime_student=person.fulltime_student,
+            repayment_income=self.verified_income(person),
+            debt=self.debt(person),
+            borrowing_room=self.borrowing_room(person),
+            scheduled_service=self.scheduled_debt_service(person),
+            default_count=person.default_count,
+            last_default_year=person.last_default_year,
+            troubled=any(loan.missed or loan.arrears > EPS
+                         for loan in self.loans if loan.borrower == person.person_id),
+        )
 
-    def loan_quote(self, person):
+    def borrower_risk(self, person: Resident) -> float:
+        return credit.risk_score(self._borrower_state(person), self.config)
+
+    def loan_quote(self, person: Resident) -> tuple[float, float, float]:
         """Common income, collateral and rate quote used by demand and issuance."""
-        score = self.borrower_risk(person)
-        rate = self.config.policy_rate + self.config.loan_spread + self.config.borrower_risk_spread * score
-        troubled = any(loan.missed or loan.arrears > EPS for loan in self.loans if loan.borrower == person.person_id)
-        excluded = (person.last_default_year is not None
-                    and self.step_count + 1 - person.last_default_year <= self.config.default_cooldown)
-        eligible = (self.config.lending_enabled and 18 <= person.age < self.config.retirement_age
-                    and not person.fulltime_student)
-        capacity = max(0, self.verified_income(person) * (1 - self.config.income_stress_fraction)
-                       * self.config.debt_service_limit - self.scheduled_debt_service(person))
-        affordable = capacity / (1 / self.config.loan_term + rate + self.config.loan_rate_stress)
-        room = min(self.borrowing_room(person), affordable) if eligible and not troubled and not excluded else 0.0
-        return room, rate, score
+        return credit.loan_quote(self._borrower_state(person), self.config, year=self.step_count + 1)
 
     def log(self, payer, payee, amount, purpose):
         self.ledger.record(payer, payee, amount, purpose, step=self.step_count + 1)
