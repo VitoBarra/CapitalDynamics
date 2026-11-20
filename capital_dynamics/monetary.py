@@ -21,13 +21,13 @@ from capital_dynamics import credit, reporting
 from capital_dynamics.accounts import BANK, GOV, HEALTH, PRODUCER
 from capital_dynamics.config import MonetaryConfig, validate_config
 from capital_dynamics.demography import DemographicSystem, initial_population
-from capital_dynamics.economics import mortality_probability
 from capital_dynamics.firms import FirmLoan, FirmMarket
 from capital_dynamics.fiscal import FiscalPolicy
 from capital_dynamics.education import EDUCATION, EducationSystem
 from capital_dynamics.energy import ENERGY, EnergySystem
 from capital_dynamics.ledger import DepositLedger
 from capital_dynamics.household_credit import HouseholdLoanService, Loan
+from capital_dynamics.healthcare import HealthcareSystem
 from capital_dynamics.residents import Resident
 from capital_dynamics.sovereign import SovereignDebtService
 from capital_dynamics.validation import validate_amount, validate_count
@@ -108,6 +108,7 @@ class MonetarySimulation:
         self.household_credit = HouseholdLoanService(self)
         self.sovereign = SovereignDebtService(self)
         self.fiscal = FiscalPolicy(self)
+        self.healthcare = HealthcareSystem(self)
         self.demography = DemographicSystem(self)
         self.market = FirmMarket(self)
         self.education = EducationSystem(self)
@@ -546,10 +547,7 @@ class MonetarySimulation:
 
     def distribute_income(self):
         # Firm dividends are paid by the market after business debt service.
-        # Healthcare salaries recycle a fraction of provider funds each year.
-        health_pay = self.accounts[HEALTH] * self.config.wage_fraction
-        for p in self.population:
-            p.income_received += self.transfer(HEALTH, p.account, health_pay / len(self.population), "Healthcare income")
+        self.healthcare.distribute_income()
         excess = max(0, self.prudential_equity - self.config.initial_bank_capital)
         dividends = excess * self.config.bank_dividend_fraction
         # Distributions cannot leave the bank below capital or reserve constraints.
@@ -568,47 +566,23 @@ class MonetarySimulation:
         self.flows["Bank distributions"] = dividends
 
     def death_probability(self, age, *, funded=True, risk_factor=None):
-        protection = (self.mortality_multiplier if funded else 1.0) if risk_factor is None else risk_factor
-        return mortality_probability(age, self.config, protection)
+        return self.healthcare.death_probability(age, funded=funded, risk_factor=risk_factor)
 
     def private_death_probability(self, age):
-        return mortality_probability(age, self.config, self.config.private_healthcare_mortality_factor)
+        return self.healthcare.private_death_probability(age)
 
     def private_premium(self, age):
-        return self.config.initial_money_per_person * self.config.private_healthcare_premium * (
-            1 + self.config.private_healthcare_age_loading * age / 100)
+        return self.healthcare.private_premium(age)
 
     def mortality_observations(self):
         """Mean age-specific risks for the same cohort, before mortality draws."""
         return self.demography.mortality_observations()
 
     def update_health(self):
-        self.flows["Public healthcare users"] = 0
-        self.flows["Private healthcare users"] = 0
-        real_funding = self.spent["Healthcare"] / self.trade_price / max(len(self.population), 1) / self.config.initial_money_per_person
-        target = self.config.mortality_floor_fraction + (1 - self.config.mortality_floor_fraction) / (
-            1 + self.config.healthcare_effectiveness * real_funding)
-        self.mortality_multiplier += self.config.healthcare_response_rate * (target - self.mortality_multiplier)
-        for p in self.population:
-            p.healthcare_choice, p.healthcare_premium = "Public", 0.0
-            # Private premium is indexed to prices; affordability uses liquid money.
-            premium = self.private_premium(p.age) * self.price
-            money = self.accounts[p.account]
-            gain = self.death_probability(p.age) - self.private_death_probability(p.age)
-            wants = self.config.healthcare_choice_mode == "Private if affordable" or (
-                self.config.healthcare_choice_mode == "Adaptive" and
-                gain * self.config.healthcare_choice_priority * p.healthcare_preference > premium / max(money, EPS))
-            if wants and premium <= money * self.config.private_healthcare_max_wealth_fraction:
-                p.healthcare_premium = self.transfer(p.account, HEALTH, premium, "Private healthcare premium")
-                p.healthcare_choice = "Private"
-                self.flows["Private premiums"] += p.healthcare_premium
-                self.flows["Private healthcare users"] += 1
-            else:
-                self.flows["Public healthcare users"] += 1
+        return self.healthcare.update_health()
 
     def individual_death_probability(self, person):
-        return (self.private_death_probability(person.age) if person.healthcare_choice == "Private"
-                else self.death_probability(person.age))
+        return self.healthcare.individual_death_probability(person)
 
     def living_standards(self, *, observed=True):
         """Cash-flow observations, evaluated before deaths and births."""

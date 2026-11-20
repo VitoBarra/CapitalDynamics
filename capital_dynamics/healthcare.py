@@ -1,0 +1,75 @@
+"""Healthcare coverage, premiums, provider income, and mortality protection.
+
+This component uses live resident/account state and existing transfer operations.
+Fiscal appropriations stay in ``fiscal.py``; cohort measurement and mortality
+draws stay in ``demography.py``. Healthcare choices themselves consume no random
+draws. Sector workflows require the caller's simulation batch lock.
+"""
+
+from typing import TYPE_CHECKING
+
+from capital_dynamics.accounts import HEALTH
+from capital_dynamics.economics import mortality_probability
+
+if TYPE_CHECKING:
+    from capital_dynamics.monetary import MonetarySimulation
+    from capital_dynamics.residents import Resident
+
+EPS = 1e-9
+
+
+class HealthcareSystem:
+    def __init__(self, sim: "MonetarySimulation"):
+        self.sim = sim
+
+    def death_probability(self, age: int, *, funded: bool = True, risk_factor: float | None = None) -> float:
+        sim = self.sim
+        protection = (sim.mortality_multiplier if funded else 1.0) if risk_factor is None else risk_factor
+        return mortality_probability(age, sim.config, protection)
+
+    def private_death_probability(self, age: int) -> float:
+        sim = self.sim
+        return mortality_probability(age, sim.config, sim.config.private_healthcare_mortality_factor)
+
+    def private_premium(self, age: int) -> float:
+        """Quote the age-loaded base premium; coverage selection adds price indexation."""
+        config = self.sim.config
+        return config.initial_money_per_person * config.private_healthcare_premium * (
+            1 + config.private_healthcare_age_loading * age / 100)
+
+    def individual_death_probability(self, person: "Resident") -> float:
+        return (self.private_death_probability(person.age) if person.healthcare_choice == "Private"
+                else self.death_probability(person.age))
+
+    def distribute_income(self) -> None:
+        """Recycle a fixed share of provider deposits as resident healthcare income."""
+        sim = self.sim
+        health_pay = sim.accounts[HEALTH] * sim.config.wage_fraction
+        for person in sim.population:
+            person.income_received += sim.transfer(HEALTH, person.account, health_pay / len(sim.population), "Healthcare income")
+
+    def update_health(self) -> None:
+        """Adjust public protection, select coverage, and pay affordable premiums."""
+        sim = self.sim
+        sim.flows["Public healthcare users"] = 0
+        sim.flows["Private healthcare users"] = 0
+        real_funding = sim.spent["Healthcare"] / sim.trade_price / max(len(sim.population), 1) / sim.config.initial_money_per_person
+        target = sim.config.mortality_floor_fraction + (1 - sim.config.mortality_floor_fraction) / (
+            1 + sim.config.healthcare_effectiveness * real_funding)
+        sim.mortality_multiplier += sim.config.healthcare_response_rate * (target - sim.mortality_multiplier)
+        for person in sim.population:
+            person.healthcare_choice, person.healthcare_premium = "Public", 0.0
+            # Private premium is indexed to prices; affordability uses liquid money.
+            premium = self.private_premium(person.age) * sim.price
+            money = sim.accounts[person.account]
+            gain = self.death_probability(person.age) - self.private_death_probability(person.age)
+            wants = sim.config.healthcare_choice_mode == "Private if affordable" or (
+                sim.config.healthcare_choice_mode == "Adaptive" and
+                gain * sim.config.healthcare_choice_priority * person.healthcare_preference > premium / max(money, EPS))
+            if wants and premium <= money * sim.config.private_healthcare_max_wealth_fraction:
+                person.healthcare_premium = sim.transfer(person.account, HEALTH, premium, "Private healthcare premium")
+                person.healthcare_choice = "Private"
+                sim.flows["Private premiums"] += person.healthcare_premium
+                sim.flows["Private healthcare users"] += 1
+            else:
+                sim.flows["Public healthcare users"] += 1

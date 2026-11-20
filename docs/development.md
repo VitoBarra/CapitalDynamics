@@ -34,6 +34,9 @@ Windows (Python 3.12).
   `monetary.Resident`. `demography.py` owns initial cohort creation, mortality
   observations, estate settlement, aging, and births, with delegating simulation
   entry points.
+- `healthcare.py` owns public mortality protection, private premium quotes,
+  coverage selection, and provider-income recycling. Public healthcare
+  appropriations remain fiscal policy; mortality draws remain demographics.
 - `ledger.py` owns deposit transfers, creation/destruction, and the bounded
   transaction journal. It has no simulation or policy dependency. The simulation
   books the matching reserves, debt, equity, and annual flows.
@@ -239,6 +242,29 @@ demographic component consumes those risks without choosing coverage or changing
 healthcare policy. The coordinator retains annual phase ordering and the batch
 lock, while `demographics`, `settle_estates`, and `mortality_observations` remain
 compatible public entry points.
+
+## Healthcare responsibility boundary
+
+`HealthcareSystem` uses the coordinator's live mortality multiplier, resident
+coverage observations, provider account, configuration, and annual flows. Public
+protection responds gradually to real healthcare funding per resident, with the
+existing floor and response rate. Probability calculations remain pure in
+`economics.py`; explicit risk-factor overrides and public/private simulation
+query methods remain compatible.
+
+Private premium quotes include age loading; coverage selection applies price
+indexation and tests affordability against liquid deposits, not net wealth.
+Public-only, adaptive preference/risk-reduction, and private-if-affordable
+strategies preserve their existing behavior. Premium payments transfer deposits
+to the healthcare provider; provider income redistributes a fixed share of its
+opening cash without creating money.
+
+The coordinator still schedules income recycling before coverage selection
+and healthcare updates before demographic draws. Selection and protection
+updates consume no randomness. Demographic mortality observations use the same
+pre-death cohort and actual coverage choices; they are not recomputed from
+survivors. Direct healthcare workflows require caller-side serialization, like
+the other sector components.
 
 ## Reporting boundaries
 

@@ -26,6 +26,7 @@ POLICY_DEPENDENCIES = {
     "fiscal": {"accounts", "budget", "economics"},
     "residents": set(),
     "demography": {"accounts", "economics", "residents"},
+    "healthcare": {"accounts", "economics"},
 }
 
 
