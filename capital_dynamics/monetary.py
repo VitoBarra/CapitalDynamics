@@ -38,6 +38,22 @@ def _synchronized(method):
     return locked
 
 
+def _annual_step(method):
+    """Quarantine partial annual updates instead of silently resuming them."""
+    @wraps(method)
+    def guarded(self, *args, **kwargs):
+        self._ensure_usable()
+        try:
+            return method(self, *args, **kwargs)
+        except BaseException:
+            # Interruptions can also leave payments and random streams advanced.
+            self._failed = True
+            raise
+        finally:
+            self._in_step = False
+    return guarded
+
+
 @dataclass
 class Resident:
     person_id: int
@@ -147,6 +163,7 @@ class MonetarySimulation:
         self.bonds: list[Bond] = []
         self.step_count = 0
         self._in_step = False
+        self._failed = False
         self.sovereign_default_pending = False
         self.sovereign_default_count = 0
         self.last_sovereign_default_year = None
@@ -258,6 +275,15 @@ class MonetarySimulation:
     @property
     def current_year(self):
         return self.step_count + int(self._in_step)
+
+    @property
+    def failed(self) -> bool:
+        """Whether an interrupted annual update requires a new scenario."""
+        return self._failed
+
+    def _ensure_usable(self) -> None:
+        if self.failed:
+            raise RuntimeError("The simulation has a failed annual step. Reset the scenario before continuing.")
 
     @property
     def government_debt(self):
@@ -938,6 +964,7 @@ class MonetarySimulation:
 
     @_synchronized
     def update_policy(self, **changes):
+        self._ensure_usable()
         known = {f.name for f in fields(MonetaryConfig)}
         initial = {"pop_size", "initial_money_per_person", "initial_capacity", "initial_producer_money", "initial_bank_capital",
                    "firm_count", "firm_productivity_dispersion"}
@@ -960,6 +987,7 @@ class MonetarySimulation:
         return bool(changed)
 
     @_synchronized
+    @_annual_step
     def step(self):
         if not self.population:
             return False
@@ -1036,6 +1064,7 @@ class MonetarySimulation:
     @_synchronized
     def advance(self, steps=1):
         validate_count(steps, "steps")
+        self._ensure_usable()
         for _ in range(steps):
             if not self.step():
                 break

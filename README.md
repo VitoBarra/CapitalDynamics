@@ -66,6 +66,8 @@ Keep `runner.fastReruns = false` in `.streamlit/config.toml`: overlapping
 Streamlit runners must not read or modify a partially advanced economy.
 Restart the server after changing this setting. If an older run already crashed,
 reset the scenario before continuing; its state may be partially updated.
+Failed annual steps now block further advancement and policy changes until
+the scenario is reset; the dashboard pauses playback and shows a reset warning.
 
 Open section-local settings and select **Apply policy**. Changes affect the next year without resetting population, contracts, history or the random sequence. Existing loan and bond terms remain unchanged. Policy forms stay outside timed chart refreshes so live updates do not interrupt draft inputs.
 

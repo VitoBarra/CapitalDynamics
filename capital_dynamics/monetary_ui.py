@@ -11,6 +11,7 @@ from capital_dynamics.budget import ALLOCATION_FIELDS, POLICIES
 from capital_dynamics.budget_ui import allocation_view
 from capital_dynamics.calibration import REFERENCE_BENCHMARKS, RETRIEVED_ON
 from capital_dynamics.currency import column_unit, euro, export_frame
+from capital_dynamics.exports import contract_rows, scenario_settings
 from capital_dynamics.help_text import METRIC_HELP, POLICY_HELP, SECTION_HELP, TABLE_HELP
 from capital_dynamics.monetary import COMPARISON_NAMES, MonetarySimulation, comparison_config
 from capital_dynamics.ui_components import display_controls, playback_controls, policy_fields, sync_widget_value, widget_default
@@ -353,6 +354,9 @@ def monetary_workspace():
     mode, interval, per_refresh = playback.mode, playback.interval, playback.steps_per_refresh
     if st.session_state.get("monetary_reset_error"):
         st.error(st.session_state.monetary_reset_error + " Adjust the money cap before resetting.")
+    if sim.failed:
+        st.error("An annual step failed and this economy may be partially updated. Reset or create a new scenario before continuing.")
+        st.stop()
 
     slots = {}
     sections = [
@@ -393,6 +397,9 @@ def monetary_workspace():
     @st.fragment(run_every=interval if mode == "Live" and st.session_state.monetary_running else None, key="monetary_dashboard")
     def monetary_dashboard():
         economy = st.session_state.monetary_simulation
+        if economy.failed:
+            st.session_state.monetary_running = False
+            st.rerun()
         if mode == "Live" and st.session_state.monetary_running:
             economy.advance(int(per_refresh))
             if not economy.population:
@@ -703,14 +710,14 @@ def monetary_workspace():
                              alt="Primary energy supply and production input reconciliation")
                 st.dataframe(people, hide_index=True, column_config=table_columns(people),
                              alt="Individual money, capital, bonds, loans, net wealth, pensions and healthcare")
-                contracts = {"loans": [asdict(x) for x in economy.loans], "bonds": [asdict(x) for x in economy.bonds],
-                             "business_loans": [asdict(x) for x in economy.firm_loans]}
+                contracts = contract_rows(economy)
                 firms_frame = pd.DataFrame(economy.market.rows())
                 st.subheader("Firm accounts and competition", help="Firm prices, cash, inventories, employment, research and business debt. Capital is leased from existing owners, not duplicated as firm assets.")
                 st.dataframe(firms_frame, hide_index=True, column_config=table_columns(firms_frame),
                              alt="Competing firms with individual prices, productivity, employment and financing")
                 if economy.market.events:
-                    st.dataframe(pd.DataFrame(economy.market.events), hide_index=True, alt="Firm entries and failures")
+                    st.dataframe(pd.DataFrame(list(economy.market.events)), hide_index=True, alt="Firm entries and failures")
+                    st.caption("Firm event history retains the latest 1,000 entries and failures.")
                 if economy.education.events:
                     st.subheader("Education outcomes history", help="Retained secondary completions, university graduations/dropouts and adult training completions, with year and resident identifier.")
                     st.dataframe(pd.DataFrame(economy.education.events), hide_index=True, alt="Education completions and dropout events")
@@ -761,22 +768,7 @@ def monetary_workspace():
                                            "sector-balances.csv": "Export current assets, liabilities and net worth for each sector, including the bank and fiat issuer.",
                                            "monetary-transactions.csv": "Export the latest 10,000 ledger entries, including labeled non-cash events such as write-offs. This may not cover the entire run.",
                                        }[filename])
-                settings = {"model": "capital-dynamics", "currency": "EUR", "calibration_status": "Illustrative, not fitted",
-                            "reference_snapshot": RETRIEVED_ON, "seed": economy.seed, "initial_parameters": asdict(economy.initial_config),
-                             "current_parameters": asdict(economy.config), "policy_changes": list(economy.policy_changes),
-                             "sovereign_events": list(economy.sovereign_events), "sovereign_default_pending": economy.sovereign_default_pending,
-                             "sovereign_reputation_penalty": economy.reputation_spread, **contracts}
-                settings["technology_events"] = list(economy.technology_events)
-                settings["technology_index"] = economy.technology_index
-                settings["technology_breakthroughs"] = economy.technology_breakthroughs
-                settings["firms"] = economy.market.rows()
-                settings["firm_events"] = list(economy.market.events)
-                settings["education_events"] = list(economy.education.events)
-                settings["education_training_demand"] = economy.education.training_demand
-                settings["energy_events"] = list(economy.energy.events)
-                settings["energy_supply_index"] = economy.energy.supply_index
-                settings["energy_shock_pending"] = economy.energy.shock_pending
-                settings["energy_shock_remaining"] = economy.energy.shock_remaining
+                settings = scenario_settings(economy)
                 st.download_button("Download monetary scenario settings", json.dumps(settings, indent=2), "monetary-scenario.json", "application/json",
                                    help="Export JSON with the seed, initial and active parameters, retained policy changes and current contracts. This documents the run but is not a full save-state checkpoint.")
                 st.caption("History retains 10,000 years; the transaction ledger retains the latest 10,000 entries, including labeled non-cash events. "

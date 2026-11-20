@@ -37,6 +37,8 @@ Windows (Python 3.12).
 - `reporting.py` owns read-only history snapshots, sector balance sheets, resident
   exports, and living-standard statistics. `accounts.py` supplies shared
   institutional account names, re-exported from their original modules.
+- `exports.py` builds detached contract rows and scenario settings without UI or
+  serialization dependencies. The UI chooses CSV/JSON presentation.
 - UI modules render and collect inputs; economic calculations belong in the
   model modules so they can be tested without a running dashboard.
 
@@ -83,6 +85,14 @@ remain simulation responsibilities, not ledger policy. Preserve the simulation's
 batch lock when changing these multi-operation workflows; a journal entry alone
 does not make a whole year transactional or provide rollback after a failed run.
 
+An exception or interruption during an annual step marks the economy as
+`failed` and clears its in-progress year flag. The original exception propagates.
+Subsequent `step`, `advance`, and `update_policy` calls reject the failed economy:
+create/reset the scenario instead. This is quarantine, not rollback; deposits,
+contracts, and random streams may already have advanced. Low-level accounting
+methods are not recovery APIs. The dashboard pauses playback, disables advancement,
+and avoids reporting partially updated accounts until reset.
+
 ## Reporting boundaries
 
 Reports return fresh dictionaries without changing economic state, recording
@@ -99,6 +109,13 @@ of substituting artificial zeros.
 
 Reporting does not acquire a simulation lock or promise a concurrent snapshot.
 Call it between mutations, or under the simulation's existing batch lock.
+
+Exports follow the same read-serialization requirement. `contract_rows` and
+`scenario_settings` return fresh, detached dictionaries, including nested event
+and policy records, so editing a payload cannot alter the economy. Scenario JSON
+retains its existing schema and documents the run, not a full save-state checkpoint.
+Firm, education, energy, and sovereign event journals each retain at most 1,000
+records; failed firm objects are still retained for identities and reporting.
 
 ## Household underwriting
 
@@ -129,3 +146,7 @@ Batch sizes must be non-negative integers; `advance(0)` is a no-op. History
 and journal limits accept non-negative integers, with `0` disabling retention
 and `None` allowing unbounded retention. Avoid `None` for long-running sessions
 unless unbounded memory use is intentional.
+
+Energy allocation validates total planned output, total energy demand, and
+prospective supply/index values before changing state or consuming random draws
+or queued shocks. Valid individual numbers do not guarantee finite aggregates.

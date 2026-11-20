@@ -1,5 +1,6 @@
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from streamlit.testing.v1 import AppTest
 
@@ -9,6 +10,27 @@ class MonetaryAppTests(unittest.TestCase):
         app = AppTest.from_file(str(Path(__file__).resolve().parents[1] / 'app.py'), default_timeout=40).run()
         self.assertFalse(app.exception)
         return app
+
+    def test_failed_economy_stops_playback_and_can_be_reset(self):
+        app = self.app()
+        sim = app.session_state.monetary_simulation
+        with patch.object(sim, "invest", side_effect=RuntimeError("Injected failure")):
+            with self.assertRaises(RuntimeError):
+                sim.step()
+        app.session_state.monetary_running = True
+        app.run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.session_state.monetary_running)
+        self.assertTrue(app.button(key='m_advance').disabled)
+        self.assertTrue(any("partially updated" in error.value for error in app.error))
+        self.assertFalse(app.button(key='m_reset').disabled)
+        app.segmented_control(key='m_mode').set_value('Live').run()
+        self.assertTrue(app.button(key='m_toggle_live').disabled)
+        self.assertTrue(app.button(key='m_single_step').disabled)
+        app.button(key='m_reset').click().run()
+        self.assertFalse(app.exception)
+        self.assertFalse(app.session_state.monetary_simulation.failed)
+        self.assertEqual(app.session_state.monetary_simulation.step_count, 0)
 
     def test_sections_and_defaults(self):
         app = self.app()

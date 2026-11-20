@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from capital_dynamics import accounts, reporting
+from capital_dynamics.exports import contract_rows, scenario_settings
 from capital_dynamics.education import EDUCATION
 from capital_dynamics.energy import ENERGY
 from capital_dynamics.firms import HOLDING
@@ -59,6 +60,8 @@ class ReportingTests(unittest.TestCase):
             lambda: reporting.balance_sheets(sim),
             lambda: reporting.person_rows(sim),
             lambda: reporting.living_standards(sim.population, sim.trade_price),
+            lambda: contract_rows(sim),
+            lambda: scenario_settings(sim),
         ):
             with self.subTest(report=report):
                 first = report()

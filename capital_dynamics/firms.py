@@ -4,6 +4,7 @@ Capital is operated under cost-free leases from existing capital owners: it is
 not copied onto firm balance sheets. Firms own goods inventories and deposits.
 All payments use the simulation ledger, including R&D wages and business credit.
 """
+from collections import deque
 from dataclasses import asdict, dataclass
 import math
 import random
@@ -63,7 +64,7 @@ class FirmMarket:
         self.sim = sim
         self.rng = random.Random(sim.seed + 3)
         self.firms = []
-        self.events = []
+        self.events = deque(maxlen=1000)
         self.started = False
         self.previous_unemployment = .06
         self.previous_inflation = 0.0
@@ -99,8 +100,6 @@ class FirmMarket:
     def event(self, kind, firm, **details):
         self.events.append({"Year": self.sim.step_count + 1, "Event": kind,
                             "Firm": firm.firm_id, **details})
-        if len(self.events) > 1000:
-            del self.events[0]
 
     def innovate(self):
         """Last year's paid research affects this year's innovation/adoption."""

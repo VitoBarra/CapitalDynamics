@@ -31,7 +31,16 @@ class EnergySystem:
         sim, cfg = self.sim, self.sim.config
         for value in plans.values():
             validate_amount(value, "Energy production plans")
-        self.supply_index *= 1 + cfg.energy_supply_growth
+        # Check aggregates before consuming a shock or advancing the random stream.
+        planned_output = sum(plans.values())
+        validate_amount(planned_output, "Total energy production plans")
+        demand = planned_output * cfg.energy_intensity
+        validate_amount(demand, "Total energy demand")
+        supply_index = self.supply_index * (1 + cfg.energy_supply_growth)
+        validate_amount(supply_index, "Energy supply index")
+        supply = cfg.energy_supply * supply_index
+        validate_amount(supply, "Energy supply")
+        self.supply_index = supply_index
         source = None
         if self.shock_pending:
             source = "Queued scenario shock"
@@ -44,11 +53,9 @@ class EnergySystem:
                                 "Duration": cfg.energy_shock_duration})
         self.shock_pending = False
         active = self.shock_remaining > 0
-        supply = cfg.energy_supply * self.supply_index
         self.available = supply * (1 - cfg.energy_shock_severity if active else 1)
         if active:
             self.shock_remaining -= 1
-        demand = sum(plans.values()) * cfg.energy_intensity
         # A bounded scarcity rule, not an estimated wholesale market model.
         pressure = min(5, max(0, demand / self.available - .8)) if self.available > EPS else (5 if demand > EPS else 0)
         self.price = cfg.energy_base_price * (1 + cfg.energy_scarcity_response * pressure)
@@ -60,7 +67,7 @@ class EnergySystem:
         sim.flows["Energy rationing"] = max(0, demand - self.available)
         sim.flows["Energy coverage"] = min(1, self.available / demand) if demand > EPS else None
         sim.flows["Energy shock active"] = active
-        sim.flows["Energy-limited planned output"] = sum(plans.values()) * (1 - scale) if cfg.energy_intensity > 0 else 0.0
+        sim.flows["Energy-limited planned output"] = planned_output * (1 - scale) if cfg.energy_intensity > 0 else 0.0
 
     def output_limit(self, firm, planned):
         intensity = self.sim.config.energy_intensity

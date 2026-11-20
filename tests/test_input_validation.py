@@ -188,7 +188,29 @@ class RequestValidationTests(unittest.TestCase):
             with self.subTest(amount=amount):
                 with self.assertRaisesRegex(ValueError, "Energy purchases"):
                     sim.energy.purchase(sim.market.firms[0], amount)
+                    self.assertEqual(self.state(sim), before)
+
+    def test_overflowing_energy_aggregates_are_rejected_before_mutation(self):
+        for changes, plans in (
+            ({}, {0: 1e308, 1: 1e308}),
+            ({"energy_intensity": 10}, {0: 1e308}),
+            ({"energy_supply": 1e308, "energy_supply_growth": 1}, {0: 1}),
+        ):
+            with self.subTest(changes=changes):
+                sim = MonetarySimulation(MonetaryConfig(pop_size=3, **changes))
+                sim.energy.shock_pending = True
+                before = self.state(sim)
+                with self.assertRaises(ValueError):
+                    sim.energy.allocate(plans)
                 self.assertEqual(self.state(sim), before)
+
+    def test_overflowing_energy_supply_index_does_not_advance_randomness(self):
+        sim = MonetarySimulation(MonetaryConfig(pop_size=3, energy_supply_growth=1))
+        sim.energy.supply_index = 1e308
+        before = self.state(sim)
+        with self.assertRaisesRegex(ValueError, "Energy supply index"):
+            sim.energy.allocate({0: 1})
+        self.assertEqual(self.state(sim), before)
 
     def test_overflowing_total_offers_are_rejected_before_market_mutation(self):
         sim = self.economy()

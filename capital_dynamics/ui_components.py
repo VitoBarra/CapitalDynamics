@@ -36,6 +36,9 @@ def toggle_running(state_key):
 def playback_controls(simulation_key, running_key, *, reset_callback=None):
     """Keep widget identities stable across playback mode changes."""
     sim = st.session_state[simulation_key]
+    unavailable = not sim.population or sim.failed
+    if sim.failed:
+        st.session_state[running_key] = False
     keys = {"mode": "m_mode", "batch": "m_years", "advance": "m_advance", "interval": "m_interval",
             "refresh": "m_per_refresh", "toggle": "m_toggle_live", "single": "m_single_step", "reset": "m_reset"}
     with st.container(border=True):
@@ -48,7 +51,7 @@ def playback_controls(simulation_key, running_key, *, reset_callback=None):
             steps = count.number_input("Years to advance", 1, 10000, 10, key=keys["batch"],
                                         help="Number of simulation periods to run when you click Advance. In the monetary economy, one period is one year.")
             if action.button("Advance monetary economy", key=keys["advance"],
-                             icon=":material/fast_forward:", type="primary", width="stretch", disabled=not sim.population,
+                             icon=":material/fast_forward:", type="primary", width="stretch", disabled=unavailable,
                              help="Run the requested periods using active policies, preserving the current economy and history. Unavailable if no residents remain."):
                 with st.spinner("Advancing simulation…"):
                     sim.advance(int(steps))
@@ -63,11 +66,11 @@ def playback_controls(simulation_key, running_key, *, reset_callback=None):
             label = "Pause" if running else "Resume" if sim.step_count else "Start"
             start, single = st.columns(2)
             start.button(label, key=keys["toggle"], icon=":material/pause:" if running else ":material/play_arrow:",
-                         type="primary", width="stretch", disabled=not sim.population,
+                         type="primary", width="stretch", disabled=unavailable,
                          on_click=toggle_running, args=(running_key,),
                          help="Pause automatic advancement to inspect results, or start/resume the same economy. Unavailable if no residents remain.")
             if single.button("Single year", key=keys["single"], icon=":material/skip_next:",
-                             width="stretch", disabled=running or not sim.population,
+                             width="stretch", disabled=running or unavailable,
                              help="Advance exactly one period without starting playback. Available only while paused and residents remain."):
                 sim.advance()
             st.caption("Start / resume continues this economy. Pause to inspect it; single-step works while paused.")
