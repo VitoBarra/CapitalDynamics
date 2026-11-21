@@ -59,6 +59,15 @@ class HouseholdOriginationTests(unittest.TestCase):
         self.assertEqual(loan.risk_score, 0)
         self.assertEqual(context.ledger.transactions[-1]["Step"], 2)
 
+    def test_zero_request_skips_bank_capacity_calculation(self):
+        context, person = self.context()
+        service = HouseholdLoanService(context)
+        service._prequoted[person.person_id] = (5, .03, 0)
+        self.assertEqual(service.originate_loan(person, 0), 0)
+        context.credit_room.assert_not_called()
+        self.assertFalse(context.loans)
+        self.assertFalse(context.ledger.transactions)
+
     def test_rejected_deposit_credit_leaves_no_contract_or_flow(self):
         context, person = self.context()
         with patch.object(context.ledger, "credit", side_effect=ValueError("Rejected deposit")):

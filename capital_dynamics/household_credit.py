@@ -207,6 +207,8 @@ class HouseholdLoanService:
     ) -> float:
         sim = self.sim
         room, rate, score = quote
+        if requested <= EPS:
+            return 0.0
         amount = min(requested, room, sim.credit_room())
         if amount <= EPS:
             return 0.0
