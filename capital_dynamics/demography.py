@@ -5,17 +5,67 @@ existing random streams. No extra random generator is introduced during annual
 updates, and loans are resolved before distributing an estate.
 """
 
+from __future__ import annotations
+
+from collections.abc import MutableMapping, Sequence
 from dataclasses import replace
 import random
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 from capital_dynamics.accounts import GOV
 from capital_dynamics.economics import age_dependent_birth_prob
 from capital_dynamics.residents import Resident
 
 if TYPE_CHECKING:
+    from capital_dynamics.bonds import Bond
     from capital_dynamics.config import MonetaryConfig
-    from capital_dynamics.monetary import MonetarySimulation
+    from capital_dynamics.household_credit import Loan
+
+
+class DemographicRandom(Protocol):
+    """The two scalar draws required, compatible with the existing NumPy stream."""
+
+    def rand(self) -> float: ...
+
+    def uniform(self, low: float, high: float) -> float: ...
+
+
+class DemographicContext(Protocol):
+    """Population and estate operations without a concrete simulation dependency.
+
+    Mortality policy and loan recovery belong to supplied operations, not this
+    service. The host owns serialization and retains the original random stream.
+    """
+
+    population: list[Resident]
+    next_id: int
+    public_assets: float
+
+    @property
+    def config(self) -> MonetaryConfig: ...
+
+    @property
+    def accounts(self) -> MutableMapping[str, float]: ...
+
+    @property
+    def flows(self) -> MutableMapping[str, float | None]: ...
+
+    @property
+    def loans(self) -> Sequence[Loan]: ...
+
+    @property
+    def bonds(self) -> list[Bond]: ...
+
+    @property
+    def rng(self) -> DemographicRandom: ...
+
+    def death_probability(self, age: int, *, funded: bool = True) -> float: ...
+
+    def individual_death_probability(self, person: Resident) -> float: ...
+
+    def resolve_loan(self, person: Resident, loan: Loan, *, borrower_default: bool = True) -> None: ...
+
+    def transfer(self, payer: str, payee: str, amount: float, purpose: str) -> float: ...
 
 
 def initial_population(config: "MonetaryConfig", seed: int) -> list[Resident]:
@@ -33,8 +83,8 @@ def initial_population(config: "MonetaryConfig", seed: int) -> list[Resident]:
 
 
 class DemographicSystem:
-    def __init__(self, sim: "MonetarySimulation"):
-        self.sim = sim
+    def __init__(self, sim: DemographicContext):
+        self.sim: DemographicContext = sim
 
     def mortality_observations(self) -> dict[str, float]:
         """Mean age-specific risks for the same cohort, before mortality draws."""

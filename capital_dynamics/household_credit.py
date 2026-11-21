@@ -6,15 +6,20 @@ It neither duplicates account balances nor decides bank-wide lending capacity.
 Callers serialize these workflows using the simulation's existing batch lock.
 """
 
+from __future__ import annotations
+
+from collections.abc import Mapping, MutableMapping, Sequence
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 from capital_dynamics.accounts import BANK, PRODUCER
 from capital_dynamics import credit
 from capital_dynamics.validation import validate_amount
 
 if TYPE_CHECKING:
-    from capital_dynamics.monetary import MonetarySimulation
+    from capital_dynamics.bonds import Bond
+    from capital_dynamics.config import MonetaryConfig
+    from capital_dynamics.ledger import DepositLedger
     from capital_dynamics.residents import Resident
 
 EPS = 1e-9
@@ -33,9 +38,60 @@ class Loan:
     risk_score: float = 0.0
 
 
+class HouseholdCreditContext(Protocol):
+    """Household contracts and financial operations, not an economy coordinator.
+
+    The host supplies live valuations and bank-wide capacity. Transfers conserve
+    deposits; bank payments destroy only paid deposits; non-cash logs change no
+    balances. Collateral capital changes ownership through producer_assets.
+    The host retains serialization and annual failure handling.
+    """
+
+    producer_assets: float
+
+    @property
+    def config(self) -> MonetaryConfig: ...
+
+    @property
+    def population(self) -> Sequence[Resident]: ...
+
+    @property
+    def loans(self) -> list[Loan]: ...
+
+    @property
+    def bonds(self) -> list[Bond]: ...
+
+    @property
+    def accounts(self) -> Mapping[str, float]: ...
+
+    @property
+    def ledger(self) -> DepositLedger: ...
+
+    @property
+    def flows(self) -> MutableMapping[str, float | None]: ...
+
+    @property
+    def price(self) -> float: ...
+
+    @property
+    def step_count(self) -> int: ...
+
+    def bond_assets(self, person: Resident) -> float: ...
+
+    def bond_market_value(self, bond: Bond) -> float: ...
+
+    def credit_room(self) -> float: ...
+
+    def transfer(self, payer: str, payee: str, amount: float, purpose: str) -> float: ...
+
+    def bank_payment(self, account: str, amount: float, purpose: str) -> float: ...
+
+    def log(self, payer: str, payee: str, amount: float, purpose: str) -> None: ...
+
+
 class HouseholdLoanService:
-    def __init__(self, sim: "MonetarySimulation"):
-        self.sim = sim
+    def __init__(self, sim: HouseholdCreditContext):
+        self.sim: HouseholdCreditContext = sim
 
     def debt(self, person: "Resident") -> float:
         return sum(loan.principal + loan.arrears for loan in self.sim.loans if loan.borrower == person.person_id)

@@ -7,7 +7,10 @@ state or creating an independent treasury. Callers serialize sector workflows
 using the simulation's batch lock.
 """
 
-from typing import TYPE_CHECKING
+from __future__ import annotations
+
+from collections.abc import Mapping, MutableMapping, Sequence
+from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
 
@@ -16,12 +19,54 @@ from capital_dynamics.budget import allocate
 from capital_dynamics.economics import wealth_tax_rates
 
 if TYPE_CHECKING:
-    from capital_dynamics.monetary import MonetarySimulation
+    from capital_dynamics.config import MonetaryConfig
+    from capital_dynamics.residents import Resident
+
+
+class FiscalContext(Protocol):
+    """Fiscal observations and execution operations, without annual scheduling.
+
+    Debt service runs before allocation. Transfers conserve deposits; capital
+    purchases return (actual units, actual payment), not desired quantities.
+    The host serializes workflows and supplies validated policy settings.
+    """
+
+    policy_budget: float
+    budget_allocations: dict[str, float]
+    spent: dict[str, float]
+    public_assets: float
+    nominal_demand: float
+
+    @property
+    def config(self) -> MonetaryConfig: ...
+
+    @property
+    def population(self) -> Sequence[Resident]: ...
+
+    @property
+    def accounts(self) -> Mapping[str, float]: ...
+
+    @property
+    def flows(self) -> MutableMapping[str, float | None]: ...
+
+    @property
+    def shares(self) -> Sequence[float]: ...
+
+    @property
+    def price(self) -> float: ...
+
+    def net_wealth(self, person: Resident) -> float: ...
+
+    def service_bonds(self) -> None: ...
+
+    def transfer(self, payer: str, payee: str, amount: float, purpose: str) -> float: ...
+
+    def buy_capital(self, account: str, nominal: float) -> tuple[float, float]: ...
 
 
 class FiscalPolicy:
-    def __init__(self, sim: "MonetarySimulation"):
-        self.sim = sim
+    def __init__(self, sim: FiscalContext):
+        self.sim: FiscalContext = sim
 
     def reset_budget(self) -> None:
         sim = self.sim

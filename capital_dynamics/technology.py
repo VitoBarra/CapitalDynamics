@@ -1,14 +1,52 @@
 """Technology frontier growth and innovation, independent of annual orchestration."""
 
-from typing import TYPE_CHECKING
+from collections import deque
+from collections.abc import MutableMapping
+import random
+from typing import Protocol
 
-if TYPE_CHECKING:
-    from capital_dynamics.monetary import MonetarySimulation
+from capital_dynamics.config import MonetaryConfig
+
+
+class InnovationMarket(Protocol):
+    """Only the goods-market operation frontier advancement needs."""
+
+    def innovate(self) -> None: ...
+
+
+class TechnologyContext(Protocol):
+    """Live technology state supplied by a host, not a concrete coordinator.
+
+    Settings and collaborators are read-only references, not cached copies.
+    Only frontier state, flow entries, and the event journal are mutated here.
+    Hosts retain responsibility for serialization and annual failure handling.
+    """
+
+    technology_index: float
+    technology_breakthroughs: int
+
+    @property
+    def config(self) -> MonetaryConfig: ...
+
+    @property
+    def technology_rng(self) -> random.Random: ...
+
+    @property
+    def technology_events(self) -> deque[dict[str, str | int | float]]: ...
+
+    @property
+    def step_count(self) -> int: ...
+
+    @property
+    def flows(self) -> MutableMapping[str, float | None]: ...
+
+    @property
+    def market(self) -> InnovationMarket: ...
 
 
 class TechnologySystem:
-    def __init__(self, sim: "MonetarySimulation"):
-        self.sim = sim
+    def __init__(self, sim: TechnologyContext):
+        self.sim: TechnologyContext = sim
 
     @property
     def effective_productivity(self) -> float:

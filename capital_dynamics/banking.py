@@ -7,22 +7,71 @@ Dividend credits use the existing ledger. Callers serialize mutations using
 the coordinator's batch lock.
 """
 
-import math
-from typing import TYPE_CHECKING
+from __future__ import annotations
+
+from collections.abc import MutableMapping, Sequence
+from typing import TYPE_CHECKING, Protocol
 
 from capital_dynamics.accounts import BANK
+from capital_dynamics.bank_policy import (
+    BankLimits, BankPosition, dividend_room, lending_room, money_headroom,
+)
 
 if TYPE_CHECKING:
+    from capital_dynamics.bonds import Bond
     from capital_dynamics.business_credit import FirmLoan
+    from capital_dynamics.config import MonetaryConfig
     from capital_dynamics.household_credit import Loan
-    from capital_dynamics.monetary import MonetarySimulation
+    from capital_dynamics.ledger import DepositLedger
+    from capital_dynamics.residents import Resident
 
-EPS = 1e-9
+
+class BankingContext(Protocol):
+    """Live bank observations and dividend credits, without sector orchestration.
+
+    Valuations are supplied by the host; loan and bond lists must remain live.
+    Dividend credits create deposits against equity, never additional reserves.
+    The host supplies validated settings and serializes financial workflows.
+    """
+
+    @property
+    def config(self) -> MonetaryConfig: ...
+
+    @property
+    def loans(self) -> Sequence[Loan]: ...
+
+    @property
+    def firm_loans(self) -> Sequence[FirmLoan]: ...
+
+    @property
+    def bonds(self) -> Sequence[Bond]: ...
+
+    @property
+    def reserves(self) -> float: ...
+
+    @property
+    def broad_money(self) -> float: ...
+
+    @property
+    def ledger(self) -> DepositLedger: ...
+
+    @property
+    def population(self) -> Sequence[Resident]: ...
+
+    @property
+    def flows(self) -> MutableMapping[str, float | None]: ...
+
+    @property
+    def step_count(self) -> int: ...
+
+    def sovereign_spread(self) -> float: ...
+
+    def bond_values(self, bond: Bond, *, required_yield: float) -> tuple[float, float]: ...
 
 
 class BankingSystem:
-    def __init__(self, sim: "MonetarySimulation"):
-        self.sim = sim
+    def __init__(self, sim: BankingContext):
+        self.sim: BankingContext = sim
 
     @property
     def bank_loans(self) -> list["Loan | FirmLoan"]:
@@ -35,9 +84,7 @@ class BankingSystem:
 
     def money_room(self) -> float:
         sim = self.sim
-        if not sim.config.money_cap:
-            return math.inf
-        return max(0, sim.config.money_cap - self.capped_supply)
+        return money_headroom(self.capped_supply, sim.config.money_cap)
 
     @property
     def bank_equity(self) -> float:
@@ -67,29 +114,29 @@ class BankingSystem:
         return sum(max(0, b.principal - sim.bond_values(b, required_yield=required_yield)[0])
                    for b in sim.bonds if b.holder == BANK)
 
-    def credit_room(self) -> float:
-        """All loans and bank-held bonds carry 100% risk weight in this model."""
+    def _position(self) -> BankPosition:
+        """Collect fresh facts once per decision; never cache live contracts."""
         sim = self.sim
-        if self.prudential_equity <= EPS:
-            return 0.0
         risk_assets = sum(x.principal + x.arrears for x in self.bank_loans) + sum(
             x.principal for x in sim.bonds if x.holder == BANK)
-        capital = self.prudential_equity / sim.config.capital_ratio - risk_assets if sim.config.capital_ratio else math.inf
-        liquidity = sim.reserves / sim.config.reserve_ratio - sim.broad_money if sim.config.reserve_ratio else math.inf
-        cap = self.money_room() if sim.config.money_cap_type == "Broad money" else math.inf
-        return max(0, min(capital, liquidity, cap))
+        return BankPosition(self.prudential_equity, risk_assets, sim.reserves, sim.broad_money)
+
+    def _limits(self) -> BankLimits:
+        config = self.sim.config
+        return BankLimits(config.capital_ratio, config.reserve_ratio,
+                          config.money_cap if config.money_cap_type == "Broad money" else 0)
+
+    def credit_room(self) -> float:
+        """All loans and bank-held bonds carry 100% risk weight in this model."""
+        return lending_room(self._position(), self._limits())
 
     def distribute_dividends(self) -> None:
         sim = self.sim
-        excess = max(0, self.prudential_equity - sim.config.initial_bank_capital)
-        dividends = excess * sim.config.bank_dividend_fraction
-        # Distributions cannot leave the bank below capital or reserve constraints.
-        risk = sum(x.principal + x.arrears for x in self.bank_loans) + sum(b.principal for b in sim.bonds if b.holder == BANK)
-        dividends = min(dividends, max(0, self.prudential_equity - risk * sim.config.capital_ratio))
-        if sim.config.reserve_ratio:
-            dividends = min(dividends, max(0, sim.reserves / sim.config.reserve_ratio - sim.broad_money))
-        if sim.config.money_cap_type == "Broad money":
-            dividends = min(dividends, self.money_room())
+        dividends = dividend_room(
+            self._position(), self._limits(),
+            retained_capital=sim.config.initial_bank_capital,
+            fraction=sim.config.bank_dividend_fraction,
+        )
         for person in sim.population:
             sim.ledger.credit(person.account, dividends / len(sim.population), BANK,
                               "Bank distribution creates deposits against bank equity",

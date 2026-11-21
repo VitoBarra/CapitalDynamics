@@ -1,17 +1,81 @@
 """Frontier innovation is separate from phase scheduling and demographic RNG."""
 
 from collections import defaultdict, deque
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
+import random
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, PropertyMock, patch
 
 from capital_dynamics.config import MonetaryConfig
 from capital_dynamics.monetary import MonetarySimulation
-from capital_dynamics.technology import TechnologySystem
+from capital_dynamics.technology import InnovationMarket, TechnologyContext, TechnologySystem
+
+
+@dataclass(slots=True)
+class StandaloneTechnologyContext:
+    """An alternative host with only the declared sector dependencies."""
+
+    config: MonetaryConfig
+    market: InnovationMarket
+    technology_index: float = 1.0
+    technology_breakthroughs: int = 0
+    step_count: int = 0
+    technology_rng: random.Random = field(default_factory=lambda: random.Random(42))
+    technology_events: deque[dict[str, str | int | float]] = field(
+        default_factory=lambda: deque(maxlen=2))
+    flows: dict[str, float | None] = field(default_factory=lambda: {"Research breakthroughs": 0})
+
+
+class StandaloneInnovationMarket:
+    """No production, credit, or coordinator interface is necessary."""
+
+    def __init__(self):
+        self.calls = 0
+
+    def innovate(self) -> None:
+        self.calls += 1
 
 
 class TechnologyComponentTests(unittest.TestCase):
+    def test_standalone_host_substitutes_for_the_full_simulation(self):
+        market = StandaloneInnovationMarket()
+        standalone = StandaloneTechnologyContext(
+            MonetaryConfig(productivity_growth=.02, technology_breakthrough_probability=1,
+                           technology_gain_min=.1, technology_gain_max=.1),
+            market,
+        )
+        # This assignment also documents the structural contract for type checkers.
+        context: TechnologyContext = standalone
+        system = TechnologySystem(context)
+        for _ in range(3):
+            system.advance()
+            standalone.step_count += 1
+        self.assertAlmostEqual(standalone.technology_index, (1.02 * 1.1) ** 3)
+        self.assertEqual(standalone.technology_breakthroughs, 3)
+        self.assertEqual(market.calls, 3)
+        self.assertEqual([event["Year"] for event in standalone.technology_events], [2, 3])
+        self.assertAlmostEqual(standalone.flows["Productivity growth realized"], .122)
+        self.assertAlmostEqual(system.effective_productivity,
+                               standalone.config.productivity * standalone.technology_index)
+        self.assertFalse(hasattr(standalone, "population"))
+        self.assertFalse(hasattr(standalone, "accounts"))
+        self.assertFalse(hasattr(standalone, "step"))
+
+    def test_standalone_host_observes_replaced_policy_without_reconstruction(self):
+        standalone = StandaloneTechnologyContext(
+            MonetaryConfig(productivity_growth=.02, technology_breakthrough_probability=0),
+            StandaloneInnovationMarket(),
+        )
+        system = TechnologySystem(standalone)
+        before_rng = standalone.technology_rng.getstate()
+        system.advance()
+        standalone.config = replace(standalone.config, productivity_growth=.1)
+        system.advance()
+        self.assertAlmostEqual(standalone.technology_index, 1.02 * 1.1)
+        self.assertEqual(standalone.technology_rng.getstate(), before_rng)
+        self.assertFalse(standalone.technology_events)
+
     def context(self, **changes):
         config = replace(MonetaryConfig(productivity_growth=.02,
                                         technology_breakthrough_probability=0), **changes)

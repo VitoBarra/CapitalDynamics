@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import PropertyMock, patch
 
 from capital_dynamics.accounts import BANK, GOV
-from capital_dynamics.banking import BankingSystem
+from capital_dynamics.banking import BankingContext, BankingSystem
 from capital_dynamics.bonds import Bond, bond_values
 from capital_dynamics.business_credit import FirmLoan
 from capital_dynamics.config import MonetaryConfig
@@ -20,6 +20,11 @@ from capital_dynamics.residents import Resident
 class BankContext:
     """Minimal live balance-sheet context; no simulation or sector setup needed."""
 
+    __slots__ = (
+        "config", "population", "ledger", "reserves", "loans",
+        "firm_loans", "bonds", "flows", "step_count",
+    )
+
     def __init__(self, **changes):
         self.config = replace(MonetaryConfig(
             pop_size=2, initial_bank_capital=5, bank_dividend_fraction=1,
@@ -30,7 +35,7 @@ class BankContext:
         self.loans = []
         self.firm_loans = []
         self.bonds = []
-        self.flows = defaultdict(float)
+        self.flows: dict[str, float | None] = defaultdict(float)
         self.step_count = 0
 
     @property
@@ -45,6 +50,23 @@ class BankContext:
 
 
 class BankingUnitTests(unittest.TestCase):
+    def test_standalone_host_substitutes_without_coordinator_or_sector_apis(self):
+        standalone = BankContext()
+        context: BankingContext = standalone
+        banking = BankingSystem(context)
+        before_money = standalone.broad_money
+        before_equity = banking.bank_equity
+        before_reserves = standalone.reserves
+        banking.distribute_dividends()
+        distributed = standalone.flows["Bank distributions"]
+        self.assertEqual(distributed, 5)
+        self.assertEqual(standalone.broad_money - before_money, distributed)
+        self.assertEqual(before_equity - banking.bank_equity, distributed)
+        self.assertEqual(standalone.reserves, before_reserves)
+        self.assertFalse(hasattr(standalone, "market"))
+        self.assertFalse(hasattr(standalone, "sovereign"))
+        self.assertFalse(hasattr(standalone, "advance"))
+
     def test_book_and_prudential_equity_treat_unpaid_interest_differently(self):
         context = BankContext()
         context.loans = [Loan(0, 4, 1, .1, 0, 5, arrears=1)]

@@ -32,6 +32,7 @@ from capital_dynamics.household_credit import HouseholdLoanService, Loan
 from capital_dynamics.households import HouseholdSpending
 from capital_dynamics.healthcare import HealthcareSystem
 from capital_dynamics.residents import Resident
+from capital_dynamics.reconciliation import FinancialBalances, reconcile_financial_flows
 from capital_dynamics.sovereign import SovereignDebtService
 from capital_dynamics.technology import TechnologySystem
 from capital_dynamics.validation import validate_amount, validate_count
@@ -65,7 +66,10 @@ def _annual_step(method):
 
 
 class MonetarySimulation:
-    def __init__(self, config=None, seed=42, history_limit=10000):
+    def __init__(
+        self, config: MonetaryConfig | None = None, seed: int = 42,
+        history_limit: int | None = 10000,
+    ) -> None:
         validate_count(seed, "seed", maximum=2**32 - 1)
         if history_limit is not None:
             validate_count(history_limit, "history_limit")
@@ -105,7 +109,7 @@ class MonetarySimulation:
         self._failed = False
         self.sovereign_default_pending = False
         self.sovereign_default_count = 0
-        self.last_sovereign_default_year = None
+        self.last_sovereign_default_year: int | None = None
         self.reputation_spread = 0.0
         self.sovereign_events = deque(maxlen=1000)
         self.mortality_multiplier = 1.0
@@ -121,6 +125,9 @@ class MonetarySimulation:
         self.market = FirmMarket(self)
         self.education = EducationSystem(self)
         self.energy = EnergySystem(self)
+        self.policy_budget: float = 0.0
+        self.budget_allocations: dict[str, float] = {}
+        self.spent: dict[str, float] = {}
         self.reset_flows()
         self.flows.update(self.mortality_observations())
         self.flows["Observed mortality"] = None  # No exposure interval at year zero.
@@ -459,7 +466,7 @@ class MonetarySimulation:
         names += ("Energy available", "Energy demand", "Energy used", "Energy unused", "Energy spending",
                   "Energy income", "Energy utilization", "Energy coverage", "Energy rationing",
                   "Energy shock active", "Energy-limited planned output", "Energy balance error", "Energy input balance error")
-        self.flows = dict.fromkeys(names, 0.0)
+        self.flows: dict[str, float | None] = dict.fromkeys(names, 0.0)
         self.fiscal.reset_budget()
         self.output = self.inflation = self.nominal_demand = 0.0
 
@@ -536,25 +543,13 @@ class MonetarySimulation:
             p.last_repayment_income = p.income_received - p.tax_paid - p.bank_distribution_received
             p.income_observed = True
         self.demographics()
-        self.flows["Bank realized profit"] = (self.flows["Loan interest paid"] + self.flows["Bank bond interest received"]
-                                             + self.flows["Business loan interest paid"]
-                                             - self.flows["Loan principal losses"] - self.flows["Bank bond principal losses"]
-                                             - self.flows["Business principal losses"])
-        self.flows["Bank bond valuation change"] = opening_valuation_reserve - self.bank_bond_valuation_reserve
-        created = (self.flows["Money issued"] + self.flows["Loans originated"] + self.flows["Bank bond credit"]
-                   + self.flows["Bank distributions"] + self.flows["Business loans originated"])
-        destroyed = (self.flows["Loan principal repaid"] + self.flows["Loan interest paid"] + self.flows["Bank bond repayments"]
-                     + self.flows["Business principal repaid"] + self.flows["Business loan interest paid"])
-        self.flows["Money balance error"] = self.broad_money - opening_money - created + destroyed
-        self.flows["Base money balance error"] = self.reserves - opening_base - self.flows["Money issued"]
-        self.flows["Total government spending"] = sum(self.spent.values()) + self.flows["Debt service spent"]
-        self.flows["Government balance error"] = self.accounts[GOV] - (opening_gov + self.flows["Tax revenue"] +
-            self.flows["Borrowing proceeds"] + self.flows["Money issued"] + self.flows["Estate revenue"]
-            - self.flows["Total government spending"])
-        self.flows["Government debt balance error"] = self.government_debt - (
-            opening_debt + self.flows["Borrowing proceeds"] + self.flows["Bond interest accrued"]
-            - self.flows["Debt service spent"] - self.flows["Estate debt cancellation"]
-            - self.flows["Sovereign debt written off"])
+        self.flows.update(reconcile_financial_flows(
+            FinancialBalances(opening_money, opening_base, opening_gov,
+                              opening_debt, opening_valuation_reserve),
+            FinancialBalances(self.broad_money, self.reserves, self.accounts[GOV],
+                              self.government_debt, self.bank_bond_valuation_reserve),
+            self.flows, self.spent,
+        ))
         self.step_count += 1
         self._in_step = False
         self.record()

@@ -1,17 +1,80 @@
 """Cash-funded schooling, university and adult retraining with delayed returns."""
+from __future__ import annotations
+
 from collections import deque
+from collections.abc import Mapping, MutableMapping, Sequence
 import math
 import random
+from typing import TYPE_CHECKING, Protocol
 
 from capital_dynamics.accounts import EDUCATION
+
+if TYPE_CHECKING:
+    from capital_dynamics.config import MonetaryConfig
+    from capital_dynamics.residents import Resident
+
+
+class AdoptedTechnology(Protocol):
+    @property
+    def technology(self) -> float: ...
+
+
+class EducationMarket(Protocol):
+    """Material purchases and workplace tools, not firm lifecycle or hiring."""
+
+    @property
+    def firms(self) -> Sequence[AdoptedTechnology]: ...
+
+    def buy(self, offers: dict[str, float], purpose: str) -> dict[str, tuple[float, float]]: ...
+
+
+class EducationContext(Protocol):
+    """Live learning/provider state without a concrete economy coordinator.
+
+    The host serializes workflows, supplies validated settings, and conserves
+    deposits through transfers. Material purchases report actual cash and units.
+    The existing sector RNG remains owned by EducationSystem.
+    """
+
+    nominal_demand: float
+
+    @property
+    def config(self) -> MonetaryConfig: ...
+
+    @property
+    def seed(self) -> int: ...
+
+    @property
+    def step_count(self) -> int: ...
+
+    @property
+    def population(self) -> Sequence[Resident]: ...
+
+    @property
+    def accounts(self) -> Mapping[str, float]: ...
+
+    @property
+    def flows(self) -> MutableMapping[str, float | None]: ...
+
+    @property
+    def trade_price(self) -> float: ...
+
+    @property
+    def technology_index(self) -> float: ...
+
+    @property
+    def market(self) -> EducationMarket: ...
+
+    def transfer(self, payer: str, payee: str, amount: float, purpose: str) -> float: ...
+
 
 TEACHER = -1  # Firm identifiers are non-negative.
 EPS = 1e-9
 
 
 class EducationSystem:
-    def __init__(self, sim):
-        self.sim = sim
+    def __init__(self, sim: EducationContext):
+        self.sim: EducationContext = sim
         self.rng = random.Random(sim.seed + 4)
         self.events = deque(maxlen=1000)
         self.teachers = []
@@ -133,7 +196,7 @@ class EducationSystem:
         sim.flows["Secondary attainment"] = sum(p.school_years >= 12 for p in adults) / len(adults) if adults else None
         sim.flows["University attainment"] = sum(p.university_completed for p in adults) / len(adults) if adults else None
 
-    def worker_multiplier(self, person, firm):
+    def worker_multiplier(self, person: Resident, firm: AdoptedTechnology) -> float:
         cfg = self.sim.config
         mismatch = max(0, 1 - person.technology_skill / max(firm.technology, EPS))
         return (1 + cfg.skill_productivity_effect * (person.skill - 1)) * (

@@ -6,21 +6,54 @@ draws stay in ``demography.py``. Healthcare choices themselves consume no random
 draws. Sector workflows require the caller's simulation batch lock.
 """
 
-from typing import TYPE_CHECKING
+from collections.abc import Mapping, MutableMapping, Sequence
+from typing import Protocol
 
 from capital_dynamics.accounts import HEALTH
+from capital_dynamics.config import MonetaryConfig
 from capital_dynamics.economics import mortality_probability
+from capital_dynamics.residents import Resident
 
-if TYPE_CHECKING:
-    from capital_dynamics.monetary import MonetarySimulation
-    from capital_dynamics.residents import Resident
+
+class HealthcareContext(Protocol):
+    """Live coverage inputs and payments; no RNG, credit, or scheduling API.
+
+    Only public protection, resident observations, and flow entries are mutated.
+    Payments must cap transfers at available deposits and conserve total money.
+    The host serializes workflows and supplies already validated settings.
+    """
+
+    mortality_multiplier: float
+
+    @property
+    def config(self) -> MonetaryConfig: ...
+
+    @property
+    def population(self) -> Sequence[Resident]: ...
+
+    @property
+    def accounts(self) -> Mapping[str, float]: ...
+
+    @property
+    def spent(self) -> Mapping[str, float]: ...
+
+    @property
+    def flows(self) -> MutableMapping[str, float | None]: ...
+
+    @property
+    def price(self) -> float: ...
+
+    @property
+    def trade_price(self) -> float: ...
+
+    def transfer(self, payer: str, payee: str, amount: float, purpose: str) -> float: ...
 
 EPS = 1e-9
 
 
 class HealthcareSystem:
-    def __init__(self, sim: "MonetarySimulation"):
-        self.sim = sim
+    def __init__(self, sim: HealthcareContext):
+        self.sim: HealthcareContext = sim
 
     def death_probability(self, age: int, *, funded: bool = True, risk_factor: float | None = None) -> float:
         sim = self.sim

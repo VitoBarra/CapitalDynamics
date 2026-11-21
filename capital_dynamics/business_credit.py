@@ -6,15 +6,19 @@ coordinator. It does not keep parallel balances or decide how to liquidate a
 firm's physical inventory. Callers serialize workflows with the batch lock.
 """
 
+from __future__ import annotations
+
+from collections.abc import MutableMapping, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 from capital_dynamics.accounts import BANK
 from capital_dynamics.validation import validate_amount
 
 if TYPE_CHECKING:
+    from capital_dynamics.config import MonetaryConfig
     from capital_dynamics.firms import Firm
-    from capital_dynamics.monetary import MonetarySimulation
+    from capital_dynamics.ledger import DepositLedger
 
 EPS = 1e-9
 
@@ -31,9 +35,52 @@ class FirmLoan:
     missed: int = 0
 
 
+class BusinessCreditMarket(Protocol):
+    """Firm lookup and physical failure; no hiring, pricing, or goods-buying API."""
+
+    @property
+    def firms(self) -> Sequence[Firm]: ...
+
+    def fail(self, firm: Firm) -> None: ...
+
+
+class BusinessCreditContext(Protocol):
+    """Live contracts and deposit operations required for business lending.
+
+    Bank capacity is supplied, not recalculated here. Failure must resolve all
+    contracts for the firm, including those in an active servicing snapshot.
+    Payments destroy deposits; write-off logs must not change balances.
+    The host supplies validated settings and serializes mutations.
+    """
+
+    @property
+    def config(self) -> MonetaryConfig: ...
+
+    @property
+    def ledger(self) -> DepositLedger: ...
+
+    @property
+    def firm_loans(self) -> list[FirmLoan]: ...
+
+    @property
+    def step_count(self) -> int: ...
+
+    @property
+    def flows(self) -> MutableMapping[str, float | None]: ...
+
+    @property
+    def market(self) -> BusinessCreditMarket: ...
+
+    def credit_room(self) -> float: ...
+
+    def bank_payment(self, account: str, amount: float, purpose: str) -> float: ...
+
+    def log(self, payer: str, payee: str, amount: float, purpose: str) -> None: ...
+
+
 class BusinessLoanService:
-    def __init__(self, sim: "MonetarySimulation"):
-        self.sim = sim
+    def __init__(self, sim: BusinessCreditContext):
+        self.sim: BusinessCreditContext = sim
 
     def originate_firm_loan(self, firm: "Firm", requested: float) -> float:
         """Working capital needs past sales and positive operating margin."""

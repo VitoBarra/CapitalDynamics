@@ -7,15 +7,74 @@ residents/accounts and uses the original simulation RNG without caching state.
 Callers serialize workflows using the simulation's batch lock.
 """
 
-from typing import TYPE_CHECKING
+from __future__ import annotations
+
+from collections.abc import Mapping, MutableMapping, Sequence
+from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
-    from capital_dynamics.monetary import MonetarySimulation
+    from capital_dynamics.config import MonetaryConfig
+    from capital_dynamics.residents import Resident
+
+
+class GoodsOffer(Protocol):
+    """Only inventory and price are needed to size household credit demand."""
+
+    @property
+    def inventory(self) -> float: ...
+
+    @property
+    def price(self) -> float: ...
+
+
+class HouseholdGoodsMarket(Protocol):
+    @property
+    def active(self) -> Sequence[GoodsOffer]: ...
+
+    def buy(self, offers: dict[str, float], purpose: str) -> dict[str, tuple[float, float]]: ...
+
+
+class InvestmentRandom(Protocol):
+    def rand(self) -> float: ...
+
+
+class HouseholdSpendingContext(Protocol):
+    """Demand, purchases, and credit operations; no production or fiscal API.
+
+    Purchases return actual (payment, units) for every offered account.
+    The host supplies the existing investment RNG and serializes workflows.
+    """
+
+    nominal_demand: float
+
+    @property
+    def config(self) -> MonetaryConfig: ...
+
+    @property
+    def population(self) -> Sequence[Resident]: ...
+
+    @property
+    def accounts(self) -> Mapping[str, float]: ...
+
+    @property
+    def flows(self) -> MutableMapping[str, float | None]: ...
+
+    @property
+    def market(self) -> HouseholdGoodsMarket: ...
+
+    @property
+    def rng(self) -> InvestmentRandom: ...
+
+    def loan_quote(self, person: Resident) -> tuple[float, float, float]: ...
+
+    def credit_room(self) -> float: ...
+
+    def originate_loan(self, person: Resident, requested: float) -> float: ...
 
 
 class HouseholdSpending:
-    def __init__(self, sim: "MonetarySimulation"):
-        self.sim = sim
+    def __init__(self, sim: HouseholdSpendingContext):
+        self.sim: HouseholdSpendingContext = sim
 
     def invest(self) -> None:
         """Ration credit/goods pro rata, then apply risk only to newly formed capital."""

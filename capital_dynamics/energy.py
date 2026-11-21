@@ -4,18 +4,71 @@ Supply is an exogenous annual resource flow, not duplicated productive capital.
 Energy is neither stored nor part of goods inventories. Provider receipts stay
 in deposits or are recycled as household resource income; none is new money.
 """
+from __future__ import annotations
+
 from collections import deque
+from collections.abc import Mapping, MutableMapping, Sequence
 import random
+from typing import TYPE_CHECKING, Protocol
 
 from capital_dynamics.accounts import ENERGY
 from capital_dynamics.validation import validate_amount
+
+if TYPE_CHECKING:
+    from capital_dynamics.config import MonetaryConfig
+    from capital_dynamics.residents import Resident
+
+
+class EnergyBuyer(Protocol):
+    """Firm identity and energy observations, without production behavior."""
+
+    energy_used: float
+    energy_cost: float
+
+    @property
+    def firm_id(self) -> int: ...
+
+    @property
+    def account(self) -> str: ...
+
+
+class EnergyContext(Protocol):
+    """Energy funding and aggregate observations, without a goods-market API.
+
+    Transfers conserve deposits and cap payment at the payer's available cash.
+    Settings and observations remain live; the host serializes workflows.
+    """
+
+    @property
+    def config(self) -> MonetaryConfig: ...
+
+    @property
+    def seed(self) -> int: ...
+
+    @property
+    def step_count(self) -> int: ...
+
+    @property
+    def output(self) -> float: ...
+
+    @property
+    def accounts(self) -> Mapping[str, float]: ...
+
+    @property
+    def population(self) -> Sequence[Resident]: ...
+
+    @property
+    def flows(self) -> MutableMapping[str, float | None]: ...
+
+    def transfer(self, payer: str, payee: str, amount: float, purpose: str) -> float: ...
+
 
 EPS = 1e-9
 
 
 class EnergySystem:
-    def __init__(self, sim):
-        self.sim = sim
+    def __init__(self, sim: EnergyContext):
+        self.sim: EnergyContext = sim
         self.rng = random.Random(sim.seed + 5)
         self.events = deque(maxlen=1000)
         self.supply_index = 1.0
@@ -26,7 +79,7 @@ class EnergySystem:
         self.shock_remaining = 0
         self.shock_pending = False
 
-    def allocate(self, plans):
+    def allocate(self, plans: Mapping[int, float]) -> None:
         """Reserve supply pro rata before recruiting; unused quotas are curtailed."""
         sim, cfg = self.sim, self.sim.config
         for value in plans.values():
@@ -84,11 +137,11 @@ class EnergySystem:
         sim.flows["Energy shock active"] = active
         sim.flows["Energy-limited planned output"] = planned_output * (1 - scale) if cfg.energy_intensity > 0 else 0.0
 
-    def output_limit(self, firm, planned):
+    def output_limit(self, firm: EnergyBuyer, planned: float) -> float:
         intensity = self.sim.config.energy_intensity
         return min(planned, self.quotas.get(firm.firm_id, 0) / intensity) if intensity > 0 else planned
 
-    def purchase(self, firm, units):
+    def purchase(self, firm: EnergyBuyer, units: float) -> float:
         sim = self.sim
         validate_amount(units, "Energy purchases")
         request = min(max(0, units), self.quotas.get(firm.firm_id, 0),
@@ -102,7 +155,7 @@ class EnergySystem:
         sim.flows["Energy spending"] += paid
         return delivered
 
-    def close_year(self):
+    def close_year(self) -> None:
         sim = self.sim
         sim.flows["Energy used"] = self.used
         sim.flows["Energy unused"] = max(0, self.available - self.used)

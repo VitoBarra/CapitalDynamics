@@ -6,24 +6,83 @@ financial state. Callers serialize mutations using the simulation's batch lock.
 Pure contract valuation remains in ``bonds.py``.
 """
 
+from __future__ import annotations
+
+from collections import deque
+from collections.abc import Mapping, MutableMapping, Sequence
 import math
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 from capital_dynamics.accounts import BANK, GOV
 from capital_dynamics.bonds import Bond
 from capital_dynamics.validation import validate_amount
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
-
-    from capital_dynamics.monetary import MonetarySimulation
+    from capital_dynamics.config import MonetaryConfig
+    from capital_dynamics.ledger import DepositLedger
+    from capital_dynamics.residents import Resident
 
 EPS = 1e-9
 
 
+class SovereignContext(Protocol):
+    """Treasury contracts, observations, and financing operations.
+
+    Bank purchases create deposits; household purchases transfer existing ones.
+    Bank repayments destroy deposits, while repudiation is strictly non-cash.
+    The host supplies valuation, bank capacity, issuance limits, validated
+    settings, and serialization; no production or annual-scheduler API is needed.
+    """
+
+    bonds: list[Bond]
+    reputation_spread: float
+    sovereign_default_pending: bool
+    sovereign_default_count: int
+    last_sovereign_default_year: int | None
+
+    @property
+    def config(self) -> MonetaryConfig: ...
+
+    @property
+    def current_year(self) -> int: ...
+
+    @property
+    def step_count(self) -> int: ...
+
+    @property
+    def reference_nominal_output(self) -> float: ...
+
+    @property
+    def accounts(self) -> Mapping[str, float]: ...
+
+    @property
+    def ledger(self) -> DepositLedger: ...
+
+    @property
+    def population(self) -> Sequence[Resident]: ...
+
+    @property
+    def flows(self) -> MutableMapping[str, float | None]: ...
+
+    @property
+    def sovereign_events(self) -> deque[dict[str, int | float]]: ...
+
+    def credit_room(self) -> float: ...
+
+    def issue_money(self, amount: float) -> float: ...
+
+    def bond_values(self, bond: Bond, *, required_yield: float) -> tuple[float, float]: ...
+
+    def bank_payment(self, account: str, amount: float, purpose: str) -> float: ...
+
+    def transfer(self, payer: str, payee: str, amount: float, purpose: str) -> float: ...
+
+    def log(self, payer: str, payee: str, amount: float, purpose: str) -> None: ...
+
+
 class SovereignDebtService:
-    def __init__(self, sim: "MonetarySimulation"):
-        self.sim = sim
+    def __init__(self, sim: SovereignContext):
+        self.sim: SovereignContext = sim
 
     @property
     def debt(self) -> float:

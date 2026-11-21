@@ -6,6 +6,7 @@ from the repository root:
 ```sh
 python -m pip install -r requirements-dev.txt
 python -m ruff check .
+python -m mypy
 python -m unittest discover -s tests -v
 ```
 
@@ -40,6 +41,11 @@ Windows (Python 3.12).
 - `ledger.py` owns deposit transfers, creation/destruction, and the bounded
   transaction journal. It has no simulation or policy dependency. The simulation
   books the matching reserves, debt, equity, and annual flows.
+- `reconciliation.py` owns annual financial identities and bank realized-profit
+  diagnostics. It accepts immutable opening/closing stocks and read-only flow
+  and spending mappings, returning a detached result. The coordinator collects
+  observations after demographics and publishes diagnostics before recording
+  the completed year; reconciliation neither repairs balances nor moves money.
 - `credit.py` owns pure household risk scoring and underwriting. It accepts an
   immutable borrower observation and configuration, not the mutable simulation.
 - `household_credit.py` owns borrower observation collection, household contract
@@ -50,8 +56,10 @@ Windows (Python 3.12).
   origination, servicing, and residual debt resolution. `FirmLoan` remains
   available from `firms` and `monetary` for compatibility.
 - `banking.py` owns bank book/prudential valuation, combined loan exposure,
-  capital/reserve/cap lending limits, and dividend policy. The coordinator
-  retains compatible bank query methods and properties.
+  observation collection, and dividend execution. `bank_policy.py` owns pure
+  capital/reserve/cap lending and dividend limits over immutable `BankPosition`
+  and `BankLimits` inputs. The coordinator retains compatible bank query methods
+  and properties.
 - `households.py` owns household investment demand, pro-rata goods/credit
   allocation, investment-risk capital formation, and consumption. The
   coordinator retains public-before-private investment phase ordering.
@@ -90,7 +98,8 @@ when there is an actual alternative implementation to support.
   there are currently no interchangeable simulation subclasses to maintain.
 - **Interface segregation:** pure credit policy consumes a frozen borrower
   observation; bond valuation consumes only a contract, year, and yield.
-  Neither needs the full mutable simulation or a dashboard dependency.
+  Bank limits consume only frozen balance-sheet and constraint observations.
+  None needs the full mutable simulation or a dashboard dependency.
 - **Dependency inversion:** economic policy and bookkeeping must not import
   presentation frameworks or depend on the concrete simulation coordinator.
   The coordinator supplies state to these independent calculations.
@@ -101,6 +110,32 @@ import inspection. Type-checking-only annotations may refer back to model
 types without creating runtime dependencies. These tests run in the existing
 CI regression suite; they complement behavioral tests rather than claiming
 to prove every aspect of SOLID automatically.
+
+### Static structural compatibility
+
+`python -m mypy` checks `tests/typecheck_contracts.py`: substitution witnesses
+for all 12 sector contracts against both `MonetarySimulation` and standalone
+hosts, plus production market, energy, skill, and firm-observation collaborators.
+No casts or ignored compatibility errors are used in these witnesses.
+The pinned checker runs in the existing CI matrix.
+
+This is an incremental **interface compatibility** gate, not a claim that all
+implementation bodies are statically checked. `follow_imports = "silent"` loads
+imported member types while leaving diagnostics inside those implementations
+outside this gate. Existing untyped members can still introduce `Any`; runtime
+accounting and seeded regression tests remain necessary. Extend checked source
+coverage deliberately rather than masking errors or claiming full type safety.
+Flow mappings include `None` because missing observations are part of the
+reporting contract, not numeric zero.
+
+`FirmContext` explicitly declares the market's live mutable price/output/frontier
+state, account access, capital use rights, observations, and credit operations.
+Its `ProductionEnergy` and `WorkerSkills` collaborators expose only the operations
+needed during production. The market requires an opening price instead of
+probing a partially initialized coordinator. Standalone composition tests compare
+startup, production, purchasing, closing, and RNG state with the production host
+for three seeds; failure/reentry tests conserve deposits, inventories, capital,
+and stable firm identities.
 
 ## Changing configuration
 
@@ -113,6 +148,24 @@ Configuration construction alone does not validate a candidate. Simulation
 creation and policy updates validate before applying it. Initial conditions
 require a new scenario; rejected policy updates must leave the current settings,
 wages, accounts, and policy log unchanged.
+
+## Education and goods-market boundaries
+
+`EducationContext` exposes live residents/provider balances, settings, flows,
+prices/frontier, and transfers. `EducationMarket` supplies material purchases and
+adopted workplace technology only, without lifecycle, hiring, or credit APIs.
+The service keeps the original independent RNG and the existing rule that
+learning follows production. Standalone hosts are compared with the production
+service for three seeds, including learner selection, payments, materials,
+completion events, and RNG state.
+
+`market_clearing.py` owns pure price-weighted basket allocation and stockout
+redistribution. It accepts immutable seller observations and returns read-only,
+detached demand/spending mappings plus actual cash and units. `FirmMarket.buy`
+retains offer validation, account cash limits, payment execution, inventory/sales
+mutation, and buyer projections. Seller iteration and floating-point order are
+preserved. The other firm workflows remain in `firms.py`; this extraction does
+not introduce an alternative scheduler or duplicate physical/accounting state.
 
 ## Regression expectations
 
@@ -209,6 +262,30 @@ the batch lock; pure eligibility/rate calculations remain in `credit.py`.
 Direct servicing calls, like other sector workflows, require caller-side
 serialization.
 
+### Fiscal and business-credit host contracts
+
+`FiscalContext` declares only fiscal state, resident/wealth observations, live
+allocation shares, transfers, mandatory debt servicing, and capital purchases.
+Capital purchases return actual `(units, payment)`; nominal demand still records
+the desired envelope. It does not expose a market, RNG, or annual scheduler.
+
+`BusinessCreditContext` declares live firm loans, the independent deposit ledger,
+bank capacity, repayment/write-off operations, and `BusinessCreditMarket`.
+The market contract exposes only firm lookup and failure, not its production,
+pricing, hiring, or purchase workflows. A host's failure operation must resolve
+all loans for the failed firm; the existing snapshot-removal guard remains.
+Both services accept structural hosts without importing the concrete simulation.
+Standalone slotted-host tests complement the seeded accounting regressions.
+
+Household underwriting accepts immutable borrower observations in `credit.py`.
+`HouseholdCreditContext` separately declares resident/loan observations, live
+collateral valuations, bank capacity, deposit operations, and producer capital
+ownership. It exposes no production, sovereign-policy, RNG, or scheduling
+interface. Standalone-host tests cover matching credit/deposits, partial bond
+recovery, capital conservation, estate/default distinctions, and non-cash losses.
+Do not merge household recovery dependencies into fiscal or business contracts
+merely because the production coordinator implements all three.
+
 ## Fiscal execution boundary
 
 `FiscalPolicy` operates on the coordinator's live treasury, budget allocations,
@@ -278,6 +355,21 @@ pre-death cohort and actual coverage choices; they are not recomputed from
 survivors. Direct healthcare workflows require caller-side serialization, like
 the other sector components.
 
+`HealthcareContext` exposes only read-only references to population, balances,
+spending, prices, and settings, plus mutable protection/flow state and a
+deposit-conserving transfer operation. It deliberately excludes randomness,
+credit, and market APIs. `DemographicContext` separately declares writable
+population/identity/public-capital state, estate contracts, transfers, mortality
+queries, and delegated loan recovery. Its `DemographicRandom` protocol requires
+only scalar `rand` and `uniform` draws, preserving compatibility with the
+existing NumPy stream without depending on NumPy's entire interface.
+
+Neither service imports or annotates the concrete coordinator. Slotted standalone
+hosts test coverage/payment equivalence, live policy/population replacement,
+death-before-birth draw ordering, endowment conservation, and recovery before
+inheritance. Structural contracts do not move locking or failure quarantine into
+sector services; those remain host responsibilities.
+
 ## Business lending responsibility boundary
 
 `BusinessLoanService` operates on live firm contracts and existing deposit
@@ -313,6 +405,13 @@ limits reserve issuance, not deposit-creating lending; a zero cap disables the
 ceiling. Non-positive prudential equity blocks new credit even when ratios
 are zero.
 
+`BankingSystem` collects fresh immutable observations for each decision;
+`bank_policy.py` computes limits without accounts, contracts, configuration
+objects, or coordinator access. Do not retain these observations between
+transactions: policy updates and payments must be visible to the next decision.
+The policy tests cover each binding constraint and compare the extracted rules
+with the original formulas across 540 balance-sheet/constraint combinations.
+
 Dividend policy uses excess prudential equity above initial bank capital and
 checks post-distribution capital, liquidity, and broad-money headroom. Payments
 create resident deposits against bank equity without changing reserves, and
@@ -321,6 +420,22 @@ continues to recycle healthcare provider income before bank distributions.
 Money issuance remains an authority operation and credit contracts remain
 owned by their respective components. Direct dividend execution requires
 caller-side serialization, like other sector workflows.
+
+## Banking and sovereign host contracts
+
+`BankingContext` contains read-only balance-sheet observations, live contract
+collections, valuations, and dividend-credit dependencies. It does not require
+sovereign workflow or production services. `SovereignContext` separately declares
+treasury contracts and default state, resident observations, valuations, bank
+capacity, and financing/payment operations. Neither references the concrete
+simulation, even for type annotations.
+
+Standalone hosts test dividend/equity symmetry without reserve creation,
+household transfers versus bank deposit creation, matched refinancing at the
+debt ceiling, non-cash default, market-exclusion boundaries, and live financing
+settings. The existing seeded accounting tests still exercise the production
+coordinator. Host contracts preserve live state and caller-side serialization;
+they do not introduce new cached balances or independent monetary authorities.
 
 ## Household spending responsibility boundary
 
@@ -343,6 +458,23 @@ delegating entry point. Shared capital purchases and lending operations remain
 behind their existing simulation interfaces, and direct spending workflows
 require caller-side serialization.
 
+## Spending and energy dependencies
+
+`HouseholdSpendingContext` declares resident cash observations, nominal demand,
+flow entries, underwriting/origination operations, and a scalar investment RNG.
+`HouseholdGoodsMarket` exposes only live inventory/price offers and purchases
+returning actual `(payment, units)` for each offered account. It does not expose
+the firm's production, hiring, innovation, or failure workflows.
+
+`EnergyContext` declares settings, seed/year, output, accounts, residents, flow
+entries, and transfers. `EnergyBuyer` declares only firm identity and energy
+observations. No concrete firm class, goods market, bank, or fiscal service is
+required. The energy component retains its existing independently seeded RNG.
+Standalone tests compare its six-year shock quotes/events with the production
+simulation and verify payment conservation and both physical energy identities.
+Spending tests preserve the exact investment draw count with zero and positive
+inventory; consumption consumes no randomness.
+
 ## Technology responsibility boundary
 
 `TechnologySystem` owns frontier productivity, trend growth, and breakthrough
@@ -356,6 +488,16 @@ technology state for compatibility. Disabled frontier discoveries consume no
 draws; enabled discoveries use only that dedicated stream. No demographic,
 investment, or sector RNG is replaced or reseeded by this component.
 `effective_productivity` and `advance_technology` remain simulation entry points.
+
+The technology component depends on the structural `TechnologyContext` protocol,
+not `MonetarySimulation`, even for type annotations. The host provides live
+technology state, immutable settings, its dedicated RNG, flow entries, journal,
+and the one-method `InnovationMarket` protocol. No account, population, credit,
+or annual orchestration interface is required. Read-only properties allow hosts
+to expose collaborators without permitting the service to replace them; frontier
+index and discovery count remain explicitly writable. Protocols impose no base
+class or runtime inheritance requirement. A slotted standalone host exercises
+the same service in tests, including live policy changes and bounded events.
 
 ## Reporting boundaries
 

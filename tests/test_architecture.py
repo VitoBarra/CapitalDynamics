@@ -26,11 +26,17 @@ POLICY_DEPENDENCIES = {
     "fiscal": {"accounts", "budget", "economics"},
     "residents": set(),
     "demography": {"accounts", "economics", "residents"},
-    "healthcare": {"accounts", "economics"},
+    "healthcare": {"accounts", "config", "economics", "residents"},
     "business_credit": {"accounts", "validation"},
-    "banking": {"accounts"},
+    "bank_policy": set(),
+    "reconciliation": set(),
+    "banking": {"accounts", "bank_policy"},
     "households": set(),
-    "technology": set(),
+    "energy": {"accounts", "validation"},
+    "education": {"accounts"},
+    "market_clearing": set(),
+    "firms": {"accounts", "business_credit", "market_clearing", "validation"},
+    "technology": {"config"},
 }
 
 
@@ -178,3 +184,32 @@ class ArchitectureTests(unittest.TestCase):
 
         for name in sorted(self.graph):
             visit(name)
+
+    def test_narrow_sector_contracts_do_not_reference_the_coordinator(self):
+        """Type-only concrete dependencies would also widen the sector contract."""
+        for module, service, contract in (
+            ("technology", "TechnologySystem", "TechnologyContext"),
+            ("healthcare", "HealthcareSystem", "HealthcareContext"),
+            ("demography", "DemographicSystem", "DemographicContext"),
+            ("fiscal", "FiscalPolicy", "FiscalContext"),
+            ("business_credit", "BusinessLoanService", "BusinessCreditContext"),
+            ("household_credit", "HouseholdLoanService", "HouseholdCreditContext"),
+            ("banking", "BankingSystem", "BankingContext"),
+            ("sovereign", "SovereignDebtService", "SovereignContext"),
+            ("households", "HouseholdSpending", "HouseholdSpendingContext"),
+            ("energy", "EnergySystem", "EnergyContext"),
+            ("education", "EducationSystem", "EducationContext"),
+            ("firms", "FirmMarket", "FirmContext"),
+        ):
+            with self.subTest(module=module):
+                tree = ast.parse((PACKAGE / f"{module}.py").read_text(encoding="utf-8"))
+                for node in ast.walk(tree):
+                    if isinstance(node, ast.ImportFrom):
+                        self.assertNotEqual(node.module, "capital_dynamics.monetary")
+                    if isinstance(node, ast.Name):
+                        self.assertNotEqual(node.id, "MonetarySimulation")
+                system = next(node for node in tree.body
+                              if isinstance(node, ast.ClassDef) and node.name == service)
+                constructor = next(node for node in system.body
+                                   if isinstance(node, ast.FunctionDef) and node.name == "__init__")
+                self.assertEqual(ast.unparse(constructor.args.args[1].annotation), contract)

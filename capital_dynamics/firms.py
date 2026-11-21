@@ -4,14 +4,24 @@ Capital is operated under cost-free leases from existing capital owners: it is
 not copied onto firm balance sheets. Firms own goods inventories and deposits.
 All payments use the simulation ledger, including R&D wages and business credit.
 """
+from __future__ import annotations
+
 from collections import deque
+from collections.abc import Mapping, MutableMapping, Sequence
 from dataclasses import asdict, dataclass
-import math
 import random
+from typing import TYPE_CHECKING, Protocol
 
 from capital_dynamics.accounts import PRODUCER as HOLDING
 from capital_dynamics.business_credit import FirmLoan as FirmLoan
+from capital_dynamics.market_clearing import SellerStock, allocate_goods
 from capital_dynamics.validation import validate_amount
+
+if TYPE_CHECKING:
+    from capital_dynamics.config import MonetaryConfig
+    from capital_dynamics.education import AdoptedTechnology
+    from capital_dynamics.energy import EnergyBuyer
+    from capital_dynamics.residents import Resident
 
 EPS = 1e-9
 
@@ -48,9 +58,83 @@ class Firm:
         return f"Firm {self.firm_id}"
 
 
+class ProductionEnergy(Protocol):
+    @property
+    def price(self) -> float: ...
+
+    def allocate(self, plans: Mapping[int, float]) -> None: ...
+
+    def output_limit(self, firm: EnergyBuyer, planned: float) -> float: ...
+
+    def purchase(self, firm: EnergyBuyer, units: float) -> float: ...
+
+
+class WorkerSkills(Protocol):
+    def worker_multiplier(self, person: Resident, firm: AdoptedTechnology) -> float: ...
+
+
+class FirmContext(Protocol):
+    """Market-owned state and external operations, not an annual coordinator.
+
+    Capital capacity is a use right, not firm-owned capital. Transfers conserve
+    deposits. Credit servicing/recovery and energy/skill policy stay behind their
+    supplied interfaces. Hosts serialize workflows and supply validated settings.
+    """
+
+    price: float
+    inflation: float
+    output: float
+    technology_index: float
+    technology_breakthroughs: int
+
+    @property
+    def config(self) -> MonetaryConfig: ...
+
+    @property
+    def seed(self) -> int: ...
+
+    @property
+    def step_count(self) -> int: ...
+
+    @property
+    def population(self) -> Sequence[Resident]: ...
+
+    @property
+    def accounts(self) -> MutableMapping[str, float]: ...
+
+    @property
+    def capacity(self) -> float: ...
+
+    @property
+    def trade_price(self) -> float: ...
+
+    @property
+    def flows(self) -> MutableMapping[str, float | None]: ...
+
+    @property
+    def firm_loans(self) -> Sequence[FirmLoan]: ...
+
+    @property
+    def technology_events(self) -> deque[dict[str, str | int | float]]: ...
+
+    @property
+    def energy(self) -> ProductionEnergy: ...
+
+    @property
+    def education(self) -> WorkerSkills: ...
+
+    def transfer(self, payer: str, payee: str, amount: float, purpose: str) -> float: ...
+
+    def originate_firm_loan(self, firm: Firm, requested: float) -> float: ...
+
+    def service_firm_loans(self) -> None: ...
+
+    def resolve_firm_debt(self, firm: Firm) -> None: ...
+
+
 class FirmMarket:
-    def __init__(self, sim):
-        self.sim = sim
+    def __init__(self, sim: FirmContext):
+        self.sim: FirmContext = sim
         self.rng = random.Random(sim.seed + 3)
         self.firms = []
         self.events = deque(maxlen=1000)
@@ -78,7 +162,7 @@ class FirmMarket:
         sim, cfg = self.sim, self.sim.config
         spread = cfg.firm_productivity_dispersion
         factor = self.rng.uniform(1 - spread, 1 + spread)
-        firm = Firm(len(self.firms), price=sim.price if hasattr(sim, "price") else 1.0,
+        firm = Firm(len(self.firms), price=sim.price,
                     productivity_factor=factor, technology=1.0,
                     wage=cfg.productivity * cfg.wage_fraction,
                     last_productivity=cfg.productivity * factor)
@@ -273,39 +357,23 @@ class FirmMarket:
         if budget <= EPS:
             return {account: (0.0, 0.0) for account in offers}
         active = self.active
+        allocation = allocate_goods(
+            [SellerStock(f.firm_id, f.price, f.inventory) for f in active],
+            budget, cfg.price_competition,
+        )
         # Log demand even for sellers that stocked out or did not produce.
-        logs = {f.firm_id: -cfg.price_competition * math.log(max(f.price, 1e-6)) for f in active}
-        largest = max(logs.values(), default=0.0)
-        weights = {key: math.exp(max(-700, value - largest)) for key, value in logs.items()}
-        total_weight = sum(weights.values())
         for f in active:
-            f.demand += budget * weights[f.firm_id] / total_weight / f.price
-        remaining = budget
-        spending = {f.firm_id: 0.0 for f in active}
-        sellers = [f for f in active if f.inventory > EPS]
-        while sellers and remaining > EPS:
-            total_weight = sum(weights[f.firm_id] for f in sellers)
-            allocated = 0.0
-            for f in sellers:
-                amount = min(remaining * weights[f.firm_id] / total_weight,
-                             f.inventory * f.price - spending[f.firm_id])
-                spending[f.firm_id] += max(0, amount)
-                allocated += max(0, amount)
-            remaining = max(0, remaining - allocated)
-            sellers = [f for f in sellers if f.inventory * f.price - spending[f.firm_id] > EPS]
-            if allocated <= EPS:
-                break
-        units = sum(spending[f.firm_id] / f.price for f in active)
-        paid_total = sum(spending.values())
+            f.demand += allocation.demand[f.firm_id]
         for f in active:
-            amount = spending[f.firm_id]
+            amount = allocation.spending[f.firm_id]
             for account, offer in offers.items():
                 sim.transfer(account, f.account, amount * offer / budget, purpose)
             sold = amount / f.price
             f.inventory = max(0, f.inventory - sold)
             f.sales += amount
             f.units_sold += sold
-        return {account: (paid_total * offer / budget, units * offer / budget) for account, offer in offers.items()}
+        return {account: (allocation.paid * offer / budget, allocation.units * offer / budget)
+                for account, offer in offers.items()}
 
     def close_year(self):
         sim, cfg = self.sim, self.sim.config
