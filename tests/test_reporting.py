@@ -68,6 +68,14 @@ class ReportingTests(unittest.TestCase):
                 self.assertEqual(report(), first)
                 self.assertEqual(self.state(sim), original)
 
+    def test_aggregated_household_wealth_matches_individual_calculation(self):
+        sim = self.economy()
+        sim.advance(4)
+        self.assertEqual(
+            reporting.net_wealth_by_person(sim),
+            [sim.net_wealth(person) for person in sim.population],
+        )
+
     def test_extra_reporting_does_not_change_subsequent_simulation(self):
         sim, control = self.economy(), self.economy()
         for _ in range(5):

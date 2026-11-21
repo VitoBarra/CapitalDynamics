@@ -81,9 +81,15 @@ class HouseholdSpending:
         sim = self.sim
         adults = [p for p in sim.population if 18 <= p.age < sim.config.retirement_age]
         own = [sim.accounts[p.account] * sim.config.private_investment_fraction for p in adults]
-        credit = [min(sim.loan_quote(p)[0],
+        bulk_quotes = getattr(sim, "loan_quotes", None)
+        if sim.config.lending_enabled:
+            quotes = (bulk_quotes(adults) if bulk_quotes is not None
+                      else [sim.loan_quote(p) for p in adults])
+        else:
+            quotes = [(0.0, 0.0, 0.0) for _ in adults]
+        credit = [min(quote[0],
                       sim.config.loan_demand * sim.config.initial_money_per_person)
-                  if sim.config.lending_enabled else 0.0 for p in adults]
+                  for quote in quotes]
         total_credit = sum(credit)
         credit_scale = min(1, sim.credit_room() / total_credit) if total_credit else 0
         desires = [cash + loan * credit_scale for cash, loan in zip(own, credit)]
@@ -92,8 +98,19 @@ class HouseholdSpending:
         supply_value = sum(f.inventory * f.price for f in sim.market.active)
         scale = min(1, supply_value / total) if total else 0
         offers = {}
-        for person, loan, desire in zip(adults, credit, desires):
-            sim.originate_loan(person, loan * credit_scale * scale)
+        originate_quoted = getattr(sim, "originate_loan_with_quote", None)
+        requests = [(person, loan * credit_scale * scale, quote)
+                    for person, loan, quote in zip(adults, credit, quotes)]
+        batch_originate = getattr(sim, "originate_loans_with_quotes", None)
+        if batch_originate is not None:
+            batch_originate(requests)
+        else:
+            for person, requested, quote in requests:
+                if originate_quoted is None:
+                    sim.originate_loan(person, requested)
+                else:
+                    originate_quoted(person, requested, quote)
+        for person, desire in zip(adults, desires):
             # Full funded cash offers reveal unmet demand, while loan creation
             # remains limited to the purchases that available goods can support.
             offers[person.account] = min(desire, sim.accounts[person.account])

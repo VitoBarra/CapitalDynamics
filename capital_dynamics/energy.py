@@ -164,6 +164,14 @@ class EnergySystem:
         sim.flows["Energy input balance error"] = self.used - sim.output * sim.config.energy_intensity
         # Payments occur after goods purchases, helping next year's demand.
         pool = sim.accounts[ENERGY] * sim.config.energy_income_fraction
-        for person in sim.population:
-            person.income_received += sim.transfer(ENERGY, person.account, pool / len(sim.population), "Energy income")
+        if sim.population:
+            requests = [(person.account, pool / len(sim.population)) for person in sim.population]
+            transfer_many = getattr(sim, "transfer_many", None)
+            if transfer_many is None:
+                paid_amounts = [sim.transfer(ENERGY, account, amount, "Energy income")
+                                for account, amount in requests]
+            else:
+                paid_amounts = transfer_many(ENERGY, requests, "Energy income")
+            for person, paid in zip(sim.population, paid_amounts):
+                person.income_received += paid
         sim.flows["Energy income"] = pool if sim.population else 0.0

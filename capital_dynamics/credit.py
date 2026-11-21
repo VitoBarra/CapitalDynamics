@@ -26,9 +26,15 @@ class BorrowerState:
 
 def risk_score(borrower: BorrowerState, config: MonetaryConfig) -> float:
     """Transparent bounded heuristic, not a fitted probability of default."""
+    capacity = borrower.repayment_income * (1 - config.income_stress_fraction) * config.debt_service_limit
+    return _risk_score_with_capacity(borrower, config, capacity)
+
+
+def _risk_score_with_capacity(
+    borrower: BorrowerState, config: MonetaryConfig, capacity: float,
+) -> float:
     collateral_limit = borrower.borrowing_room + borrower.debt
     leverage = borrower.debt / collateral_limit if collateral_limit else 0.0
-    capacity = borrower.repayment_income * (1 - config.income_stress_fraction) * config.debt_service_limit
     commitments = borrower.scheduled_service
     burden = min(1, commitments / capacity) if capacity else float(commitments > 0)
     history = min(1, borrower.default_count / 3)
@@ -44,14 +50,14 @@ def loan_quote(
     cooldown affect available credit, not the pricing of existing contracts.
     Inputs are trusted model observations, not public monetary requests.
     """
-    score = risk_score(borrower, config)
+    capacity = borrower.repayment_income * (1 - config.income_stress_fraction) * config.debt_service_limit
+    score = _risk_score_with_capacity(borrower, config, capacity)
     rate = config.policy_rate + config.loan_spread + config.borrower_risk_spread * score
     excluded = (borrower.last_default_year is not None
                 and year - borrower.last_default_year <= config.default_cooldown)
     eligible = (config.lending_enabled and 18 <= borrower.age < config.retirement_age
                 and not borrower.fulltime_student)
-    capacity = max(0, borrower.repayment_income * (1 - config.income_stress_fraction)
-                   * config.debt_service_limit - borrower.scheduled_service)
-    affordable = capacity / (1 / config.loan_term + rate + config.loan_rate_stress)
+    affordable_capacity = max(0, capacity - borrower.scheduled_service)
+    affordable = affordable_capacity / (1 / config.loan_term + rate + config.loan_rate_stress)
     room = min(borrower.borrowing_room, affordable) if eligible and not borrower.troubled and not excluded else 0.0
     return room, rate, score

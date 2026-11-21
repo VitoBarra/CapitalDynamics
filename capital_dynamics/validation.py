@@ -6,6 +6,20 @@ from numbers import Real
 
 def validate_amount(amount: float, name: str = "Amount", *, tolerance: float = 0.0) -> None:
     """Reject non-numeric, non-finite, or negative amounts consistently."""
+    # The simulation's hot accounting paths overwhelmingly pass built-in
+    # floats. Avoid numbers.Real's ABC machinery for those values, while
+    # retaining the broader Real contract for public callers (e.g. NumPy
+    # scalar values).
+    if isinstance(amount, (int, float)):
+        if isinstance(amount, bool):
+            raise ValueError(f"{name} must be finite and non-negative.")
+        try:
+            valid = math.isfinite(amount) and amount >= -tolerance
+        except OverflowError:
+            valid = False
+        if not valid:
+            raise ValueError(f"{name} must be finite and non-negative.")
+        return
     if isinstance(amount, bool) or not isinstance(amount, Real):
         raise ValueError(f"{name} must be finite and non-negative.")
     try:

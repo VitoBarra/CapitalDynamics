@@ -86,14 +86,26 @@ class DemographicSystem:
     def __init__(self, sim: DemographicContext):
         self.sim: DemographicContext = sim
 
-    def mortality_observations(self) -> dict[str, float]:
+    def mortality_observations(
+        self, *, individual_risks: Sequence[float] | None = None,
+    ) -> dict[str, float]:
         """Mean age-specific risks for the same cohort, before mortality draws."""
         sim = self.sim
         count = len(sim.population)
+        unfunded_by_age: dict[int, float] = {}
+        public_by_age: dict[int, float] = {}
+        unfunded, public = [], []
+        for person in sim.population:
+            if person.age not in unfunded_by_age:
+                unfunded_by_age[person.age] = sim.death_probability(person.age, funded=False)
+                public_by_age[person.age] = sim.death_probability(person.age)
+            unfunded.append(unfunded_by_age[person.age])
+            public.append(public_by_age[person.age])
         risks = {
-            "Unfunded mortality": [sim.death_probability(p.age, funded=False) for p in sim.population],
-            "Public care mortality": [sim.death_probability(p.age) for p in sim.population],
-            "Expected mortality": [sim.individual_death_probability(p) for p in sim.population],
+            "Unfunded mortality": unfunded,
+            "Public care mortality": public,
+            "Expected mortality": (list(individual_risks) if individual_risks is not None
+                                  else [sim.individual_death_probability(p) for p in sim.population]),
         }
         return {name: sum(values) / count if count else float("nan") for name, values in risks.items()}
 
@@ -127,8 +139,10 @@ class DemographicSystem:
     def advance(self) -> None:
         """Observe the opening cohort, settle deaths, then age survivors and add births."""
         sim = self.sim
-        sim.flows.update(self.mortality_observations())
-        dead = {p.person_id for p in sim.population if sim.rng.rand() < sim.individual_death_probability(p)}
+        individual_risks = [sim.individual_death_probability(p) for p in sim.population]
+        sim.flows.update(self.mortality_observations(individual_risks=individual_risks))
+        dead = {p.person_id for p, risk in zip(sim.population, individual_risks)
+                if sim.rng.rand() < risk}
         sim.flows["Deaths"] = len(dead)
         sim.flows["Observed mortality"] = len(dead) / len(sim.population) if sim.population else 0.0
         self.settle_estates(dead)

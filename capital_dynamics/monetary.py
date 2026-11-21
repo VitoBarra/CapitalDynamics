@@ -265,6 +265,9 @@ class MonetarySimulation:
     def net_wealth(self, person):
         return self.accounts[person.account] + person.assets * self.price + self.bond_assets(person) - self.debt(person)
 
+    def net_wealth_by_person(self):
+        return reporting.net_wealth_by_person(self)
+
     def borrowing_room(self, person):
         """The same collateral rule applies to demand and actual origination."""
         return self.household_credit.borrowing_room(person)
@@ -286,11 +289,25 @@ class MonetarySimulation:
         """Common income, collateral and rate quote used by demand and issuance."""
         return self.household_credit.loan_quote(person)
 
+    def loan_quotes(self, people):
+        return self.household_credit.loan_quotes(people)
+
     def log(self, payer, payee, amount, purpose):
         self.ledger.record(payer, payee, amount, purpose, step=self.step_count + 1)
 
     def transfer(self, payer, payee, amount, purpose):
         return self.ledger.transfer(payer, payee, amount, purpose, step=self.step_count + 1)
+
+    def transfer_proportional(self, offers, payee, amount, budget, purpose):
+        return self.ledger.transfer_proportional(
+            offers, payee, amount, budget, purpose, step=self.step_count + 1,
+        )
+
+    def transfer_many(self, payer, payments, purpose):
+        return self.ledger.transfer_many(payer, payments, purpose, step=self.step_count + 1)
+
+    def transfer_many_to(self, payments, payee, purpose):
+        return self.ledger.transfer_many_to(payments, payee, purpose, step=self.step_count + 1)
 
     def money_room(self):
         return self.banking.money_room()
@@ -310,6 +327,12 @@ class MonetarySimulation:
 
     def originate_loan(self, person, requested):
         return self.household_credit.originate_loan(person, requested)
+
+    def originate_loan_with_quote(self, person, requested, quote):
+        return self.household_credit.originate_loan_with_quote(person, requested, quote)
+
+    def originate_loans_with_quotes(self, requests):
+        return self.household_credit.originate_loans_with_quotes(requests)
 
     def bank_payment(self, account, amount, purpose):
         return self.ledger.debit(account, amount, BANK, purpose, step=self.step_count + 1)

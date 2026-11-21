@@ -196,6 +196,7 @@ class FirmMarket:
 
     def begin_year(self):
         sim, cfg = self.sim, self.sim.config
+        transfer_many = getattr(sim, "transfer_many", None)
         for f in self.firms:
             f.output = f.sales = f.units_sold = f.demand = f.payroll = f.research = f.interest = f.profit = 0.0
             f.energy_used = f.energy_cost = 0.0
@@ -291,9 +292,16 @@ class FirmMarket:
             hired_ids = {p.person_id for p in hired}
             available = [p for p in available if p.person_id not in hired_ids]
             f.employees = len(hired)
-            for p in hired:
+            if transfer_many is None:
+                wage_payments = [(p.account, wage_for(p)) for p in hired]
+                wage_paid = [sim.transfer(f.account, account, amount, "Firm wages")
+                             for account, amount in wage_payments]
+            else:
+                wage_paid = transfer_many(
+                    f.account, ((p.account, wage_for(p)) for p in hired), "Firm wages",
+                )
+            for p, paid in zip(hired, wage_paid):
                 p.employer = f.firm_id
-                paid = sim.transfer(f.account, p.account, wage_for(p), "Firm wages")
                 p.income += paid
                 p.income_received += paid
                 f.payroll += paid
@@ -304,8 +312,16 @@ class FirmMarket:
             f.inventory += f.output
             # R&D buys employee services rather than creating a fictitious asset.
             budget = sim.accounts[f.account] * cfg.research_spending_fraction if hired else 0.0
-            for p in hired:
-                paid = sim.transfer(f.account, p.account, budget / len(hired), "Research wages")
+            research_payment = budget / len(hired) if hired else 0.0
+            if transfer_many is None:
+                research_payments = [(p.account, research_payment) for p in hired]
+                research_paid = [sim.transfer(f.account, account, amount, "Research wages")
+                                 for account, amount in research_payments]
+            else:
+                research_paid = transfer_many(
+                    f.account, ((p.account, research_payment) for p in hired), "Research wages",
+                )
+            for p, paid in zip(hired, research_paid):
                 p.income += paid
                 p.income_received += paid
                 f.research += paid
@@ -364,10 +380,14 @@ class FirmMarket:
         # Log demand even for sellers that stocked out or did not produce.
         for f in active:
             f.demand += allocation.demand[f.firm_id]
+        transfer_proportional = getattr(sim, "transfer_proportional", None)
         for f in active:
             amount = allocation.spending[f.firm_id]
-            for account, offer in offers.items():
-                sim.transfer(account, f.account, amount * offer / budget, purpose)
+            if transfer_proportional is None:
+                for account, offer in offers.items():
+                    sim.transfer(account, f.account, amount * offer / budget, purpose)
+            else:
+                transfer_proportional(offers, f.account, amount, budget, purpose)
             sold = amount / f.price
             f.inventory = max(0, f.inventory - sold)
             f.sales += amount
@@ -404,13 +424,24 @@ class FirmMarket:
         sim.inflation = sim.price / sim.trade_price - 1
         self.previous_inflation = sim.inflation
         assets = sum(p.assets for p in sim.population)
+        transfer_many = getattr(sim, "transfer_many", None)
         for f in self.active:
             dividend = min(sim.accounts[f.account], max(0, f.profit) * cfg.producer_dividend_fraction)
             if any(x.borrower == f.firm_id and (x.missed or x.arrears > EPS) for x in sim.firm_loans):
                 dividend = 0.0
-            for p in sim.population:
-                if assets:
-                    p.income_received += sim.transfer(f.account, p.account, dividend * p.assets / assets, "Firm dividends")
+            if assets:
+                if transfer_many is None:
+                    payments = [(p.account, dividend * p.assets / assets) for p in sim.population]
+                    paid_amounts = [sim.transfer(f.account, account, amount, "Firm dividends")
+                                    for account, amount in payments]
+                else:
+                    paid_amounts = transfer_many(
+                        f.account,
+                        ((p.account, dividend * p.assets / assets) for p in sim.population),
+                        "Firm dividends",
+                    )
+                for person, paid in zip(sim.population, paid_amounts):
+                    person.income_received += paid
         sim.flows["Firm profits"] = sum(f.profit for f in self.firms)
         sim.flows["Inventory balance error"] = (self.inventory - (sim.flows["Opening inventories"]
             + sim.output - sim.flows["Real consumption"] - sim.flows["Real investment"]

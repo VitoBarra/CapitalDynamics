@@ -3,10 +3,58 @@
 import unittest
 from unittest.mock import patch
 
+from capital_dynamics.ledger import DepositLedger
 from capital_dynamics.monetary import BANK, GOV, MonetaryConfig, MonetarySimulation
 
 
 class MonetaryLedgerTests(unittest.TestCase):
+    def test_proportional_transfer_matches_individual_ledger_transfers(self):
+        offers = {"A": 8.0, "B": 3.0, "C": 5.0}
+        bulk = DepositLedger({**dict.fromkeys(offers, 20.0), "Firm": 0.0})
+        reference = DepositLedger({**dict.fromkeys(offers, 20.0), "Firm": 0.0})
+        paid = bulk.transfer_proportional(offers, "Firm", 7.25, sum(offers.values()),
+                                          "Goods", step=4)
+        reference_paid = sum(
+            reference.transfer(account, "Firm", 7.25 * offer / sum(offers.values()),
+                               "Goods", step=4)
+            for account, offer in offers.items()
+        )
+        self.assertEqual(paid, reference_paid)
+        self.assertEqual(bulk.accounts, reference.accounts)
+        self.assertEqual(list(bulk.transactions), list(reference.transactions))
+
+    def test_proportional_transfer_rejects_overflow_without_partial_payment(self):
+        ledger = DepositLedger({"A": 1.0, "B": 1.0, "Firm": 0.0})
+        before = dict(ledger.accounts)
+        with self.assertRaisesRegex(ValueError, "Ledger amounts"):
+            ledger.transfer_proportional(
+                {"A": 1e308, "B": 1e308}, "Firm", 1e308, 1e308, "Goods", step=1,
+            )
+        self.assertEqual(ledger.accounts, before)
+        self.assertFalse(ledger.transactions)
+
+    def test_batched_source_transfers_match_scalar_transfers_including_rationing(self):
+        payments = [("A", 2.5), ("B", 4.0), ("C", 8.0)]
+        bulk = DepositLedger({"Firm": 10.0, "A": 1.0, "B": 2.0, "C": 3.0})
+        reference = DepositLedger({"Firm": 10.0, "A": 1.0, "B": 2.0, "C": 3.0})
+        paid = bulk.transfer_many("Firm", payments, "Dividends", step=7)
+        expected = [reference.transfer("Firm", account, amount, "Dividends", step=7)
+                    for account, amount in payments]
+        self.assertEqual(paid, expected)
+        self.assertEqual(bulk.accounts, reference.accounts)
+        self.assertEqual(list(bulk.transactions), list(reference.transactions))
+
+    def test_batched_payments_to_one_account_match_scalar_transfers(self):
+        payments = [("A", 2.5), ("B", 4.0), ("C", 8.0)]
+        bulk = DepositLedger({"A": 2.0, "B": 7.0, "C": 3.0, "Treasury": 1.0})
+        reference = DepositLedger({"A": 2.0, "B": 7.0, "C": 3.0, "Treasury": 1.0})
+        paid = bulk.transfer_many_to(payments, "Treasury", "Taxes", step=3)
+        expected = [reference.transfer(account, "Treasury", amount, "Taxes", step=3)
+                    for account, amount in payments]
+        self.assertEqual(paid, expected)
+        self.assertEqual(bulk.accounts, reference.accounts)
+        self.assertEqual(list(bulk.transactions), list(reference.transactions))
+
     def test_public_balances_and_journal_are_live_ledger_views(self):
         sim = MonetarySimulation()
         self.assertIs(sim.accounts, sim.ledger.accounts)

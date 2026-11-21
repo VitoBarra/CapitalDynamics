@@ -112,9 +112,28 @@ def person_rows(sim: "MonetarySimulation") -> list[dict[str, Any]]:
     return [_person_row(sim, person) for person in sim.population]
 
 
+def net_wealth_by_person(sim: "MonetarySimulation") -> list[float]:
+    """Value all households with one pass over live loans and bonds."""
+    debt_by_person: dict[int, float] = {}
+    for loan in sim.loans:
+        amount = loan.principal + loan.arrears
+        debt_by_person[loan.borrower] = debt_by_person.get(loan.borrower, 0.0) + amount
+    required_yield = sim.config.bond_rate + sim.sovereign_spread()
+    bonds_by_holder: dict[str, float] = {}
+    for bond in sim.bonds:
+        value = sum(sim.bond_values(bond, required_yield=required_yield))
+        bonds_by_holder[bond.holder] = bonds_by_holder.get(bond.holder, 0.0) + value
+    wealth = [
+        sim.accounts[person.account] + person.assets * sim.price
+        + bonds_by_holder.get(person.account, 0.0) - debt_by_person.get(person.person_id, 0.0)
+        for person in sim.population
+    ]
+    return wealth
+
+
 def snapshot(sim: "MonetarySimulation") -> dict[str, Any]:
     """Build an observation without appending it to history or drawing randomness."""
-    wealth = [sim.net_wealth(p) for p in sim.population]
+    wealth = net_wealth_by_person(sim)
     total_wealth = sum(wealth)
     output_value = sim.reference_nominal_output if sim.step_count else 0.0
     supply_value = sim.flows["Goods supply value"]

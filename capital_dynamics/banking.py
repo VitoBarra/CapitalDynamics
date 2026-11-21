@@ -72,6 +72,28 @@ class BankingContext(Protocol):
 class BankingSystem:
     def __init__(self, sim: BankingContext):
         self.sim: BankingContext = sim
+        self._credit_batch_position: BankPosition | None = None
+
+    def begin_credit_batch(self) -> None:
+        """Snapshot bank capacity for a serial sequence of deposit-creating loans."""
+        if self._credit_batch_position is not None:
+            raise RuntimeError("A bank credit batch is already active.")
+        self._credit_batch_position = self._position()
+
+    def end_credit_batch(self) -> None:
+        self._credit_batch_position = None
+
+    def record_credit_created(self, amount: float) -> None:
+        """Advance the batch position after a loan creates matching deposits."""
+        position = self._credit_batch_position
+        if position is None:
+            return
+        self._credit_batch_position = BankPosition(
+            position.prudential_equity,
+            position.risk_assets + amount,
+            position.reserves,
+            position.broad_money + amount,
+        )
 
     @property
     def bank_loans(self) -> list["Loan | FirmLoan"]:
@@ -128,7 +150,10 @@ class BankingSystem:
 
     def credit_room(self) -> float:
         """All loans and bank-held bonds carry 100% risk weight in this model."""
-        return lending_room(self._position(), self._limits())
+        position = self._credit_batch_position
+        if position is None:
+            position = self._position()
+        return lending_room(position, self._limits())
 
     def distribute_dividends(self) -> None:
         sim = self.sim

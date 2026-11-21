@@ -78,8 +78,17 @@ class HealthcareSystem:
         """Recycle a fixed share of provider deposits as resident healthcare income."""
         sim = self.sim
         health_pay = sim.accounts[HEALTH] * sim.config.wage_fraction
-        for person in sim.population:
-            person.income_received += sim.transfer(HEALTH, person.account, health_pay / len(sim.population), "Healthcare income")
+        if not sim.population:
+            return
+        requests = [(person.account, health_pay / len(sim.population)) for person in sim.population]
+        transfer_many = getattr(sim, "transfer_many", None)
+        if transfer_many is None:
+            paid_amounts = [sim.transfer(HEALTH, account, amount, "Healthcare income")
+                            for account, amount in requests]
+        else:
+            paid_amounts = transfer_many(HEALTH, requests, "Healthcare income")
+        for person, paid in zip(sim.population, paid_amounts):
+            person.income_received += paid
 
     def update_health(self) -> None:
         """Adjust public protection, select coverage, and pay affordable premiums."""

@@ -76,13 +76,23 @@ class FiscalPolicy:
 
     def collect_taxes(self) -> None:
         sim = self.sim
-        taxable = np.array([max(0, sim.net_wealth(p)) for p in sim.population])
+        bulk_wealth = getattr(sim, "net_wealth_by_person", None)
+        wealth = (bulk_wealth() if bulk_wealth is not None
+                  else [sim.net_wealth(person) for person in sim.population])
+        taxable = np.array([max(0, value) for value in wealth])
         rates = wealth_tax_rates(taxable, sim.config)
         sim.flows["Minimum applied tax rate"] = float(rates.min()) if len(rates) else 0.0
         sim.flows["Maximum applied tax rate"] = float(rates.max()) if len(rates) else 0.0
         due = sum(taxable * rates)
-        for person, wealth, rate in zip(sim.population, taxable, rates):
-            paid = sim.transfer(person.account, GOV, wealth * rate, "Net wealth tax")
+        payments = [(person.account, wealth * rate)
+                    for person, wealth, rate in zip(sim.population, taxable, rates)]
+        transfer_many_to = getattr(sim, "transfer_many_to", None)
+        if transfer_many_to is None:
+            paid_amounts = [sim.transfer(account, GOV, amount, "Net wealth tax")
+                            for account, amount in payments]
+        else:
+            paid_amounts = transfer_many_to(payments, GOV, "Net wealth tax")
+        for person, paid in zip(sim.population, paid_amounts):
             person.tax_paid += paid
             sim.flows["Tax revenue"] += paid
         sim.flows["Unpaid wealth tax"] = max(0, due - sim.flows["Tax revenue"])
@@ -98,8 +108,15 @@ class FiscalPolicy:
 
     def pay_policies(self) -> None:
         sim = self.sim
-        for p in sim.population:
-            p.ubi_received = sim.transfer(GOV, p.account, sim.budget_allocations["UBI"] / len(sim.population), "UBI")
+        transfer_many = getattr(sim, "transfer_many", None)
+        ubi_payment = sim.budget_allocations["UBI"] / len(sim.population) if sim.population else 0.0
+        ubi_requests = [(p.account, ubi_payment) for p in sim.population]
+        if transfer_many is None:
+            ubi_paid = [sim.transfer(GOV, account, amount, "UBI") for account, amount in ubi_requests]
+        else:
+            ubi_paid = transfer_many(GOV, ubi_requests, "UBI")
+        for p, paid in zip(sim.population, ubi_paid):
+            p.ubi_received = paid
             p.income_received += p.ubi_received
             sim.spent["UBI"] += p.ubi_received
         retirees = [p for p in sim.population if p.age >= sim.config.retirement_age]
@@ -109,8 +126,15 @@ class FiscalPolicy:
         pensions = min(sim.budget_allocations["Pensions"], len(retirees) * target)
         for p in sim.population:
             p.pension_received = 0
-        for p in retirees:
-            p.pension_received = sim.transfer(GOV, p.account, pensions / len(retirees), "Pension")
+        pension_payment = pensions / len(retirees) if retirees else 0.0
+        pension_requests = [(p.account, pension_payment) for p in retirees]
+        if transfer_many is None:
+            pension_paid = [sim.transfer(GOV, account, amount, "Pension")
+                            for account, amount in pension_requests]
+        else:
+            pension_paid = transfer_many(GOV, pension_requests, "Pension")
+        for p, paid in zip(retirees, pension_paid):
+            p.pension_received = paid
             p.income_received += p.pension_received
         sim.spent["Pensions"] = pensions
         sim.flows["Pension shortfall"] = max(0, len(retirees) * target - pensions)

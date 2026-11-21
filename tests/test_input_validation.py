@@ -23,6 +23,10 @@ class ValidationTests(unittest.TestCase):
             with self.subTest(amount=amount):
                 validate_amount(amount)
 
+    def test_huge_integer_amount_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "Amount"):
+            validate_amount(10 ** 1000)
+
     def test_invalid_amounts_raise_field_specific_value_error(self):
         for amount in INVALID_AMOUNTS:
             with self.subTest(amount=amount):

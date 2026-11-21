@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, MutableMapping, Sequence
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from capital_dynamics.accounts import BANK, PRODUCER
 from capital_dynamics import credit
@@ -92,9 +92,28 @@ class HouseholdCreditContext(Protocol):
 class HouseholdLoanService:
     def __init__(self, sim: HouseholdCreditContext):
         self.sim: HouseholdCreditContext = sim
+        self._prequoted: dict[int, tuple[float, float, float]] = {}
+        self._loan_index: dict[int, list[Loan]] | None = None
+
+    def _borrower_loans(self, person: "Resident") -> Sequence[Loan]:
+        if self._loan_index is not None:
+            return self._loan_index.get(person.person_id, ())
+        return [loan for loan in self.sim.loans if loan.borrower == person.person_id]
+
+    def loan_quotes(self, people: Sequence["Resident"]) -> list[tuple[float, float, float]]:
+        """Quote a cohort after indexing contracts once instead of rescanning per person."""
+        previous = self._loan_index
+        index: dict[int, list[Loan]] = {}
+        for loan in self.sim.loans:
+            index.setdefault(loan.borrower, []).append(loan)
+        self._loan_index = index
+        try:
+            return [self.loan_quote(person) for person in people]
+        finally:
+            self._loan_index = previous
 
     def debt(self, person: "Resident") -> float:
-        return sum(loan.principal + loan.arrears for loan in self.sim.loans if loan.borrower == person.person_id)
+        return sum(loan.principal + loan.arrears for loan in self._borrower_loans(person))
 
     def borrowing_room(self, person: "Resident") -> float:
         sim = self.sim
@@ -111,21 +130,33 @@ class HouseholdLoanService:
         next_year = sim.step_count + 2
         return sum((loan.principal if loan.maturity <= next_year else min(loan.installment, loan.principal))
                    + loan.arrears + loan.principal * (loan.rate + sim.config.loan_rate_stress)
-                   for loan in sim.loans if loan.borrower == person.person_id)
+                   for loan in self._borrower_loans(person))
 
     def borrower_state(self, person: "Resident") -> credit.BorrowerState:
         """Collect observed facts without giving pure underwriting mutable state."""
+        sim = self.sim
+        debt, scheduled_service, troubled = 0, 0, False
+        next_year = sim.step_count + 2
+        rate_stress = sim.config.loan_rate_stress
+        for loan in self._borrower_loans(person):
+            debt += loan.principal + loan.arrears
+            scheduled_service += (
+                (loan.principal if loan.maturity <= next_year else min(loan.installment, loan.principal))
+                + loan.arrears + loan.principal * (loan.rate + rate_stress)
+            )
+            troubled = troubled or bool(loan.missed) or loan.arrears > EPS
+        collateral = max(0, person.assets * sim.price + sim.bond_assets(person))
+        borrowing_room = max(0, collateral * sim.config.borrowing_limit - debt)
         return credit.BorrowerState(
             age=person.age,
             fulltime_student=person.fulltime_student,
             repayment_income=self.verified_income(person),
-            debt=self.debt(person),
-            borrowing_room=self.borrowing_room(person),
-            scheduled_service=self.scheduled_debt_service(person),
+            debt=debt,
+            borrowing_room=borrowing_room,
+            scheduled_service=scheduled_service,
             default_count=person.default_count,
             last_default_year=person.last_default_year,
-            troubled=any(loan.missed or loan.arrears > EPS
-                         for loan in self.sim.loans if loan.borrower == person.person_id),
+            troubled=troubled,
         )
 
     def borrower_risk(self, person: "Resident") -> float:
@@ -136,9 +167,46 @@ class HouseholdLoanService:
         return credit.loan_quote(self.borrower_state(person), sim.config, year=sim.step_count + 1)
 
     def originate_loan(self, person: "Resident", requested: float) -> float:
-        sim = self.sim
         validate_amount(requested, "Loan requests")
-        room, rate, score = self.loan_quote(person)
+        quote = self._prequoted.get(person.person_id)
+        if quote is not None:
+            return self._originate_loan_with_quote(person, requested, quote)
+        return self._originate_loan_with_quote(person, requested, self.loan_quote(person))
+
+    def originate_loan_with_quote(
+        self, person: "Resident", requested: float, quote: tuple[float, float, float],
+    ) -> float:
+        """Use an existing quote through the regular, observable entry point."""
+        originate = getattr(self.sim, "originate_loan", None)
+        if originate is None:
+            validate_amount(requested, "Loan requests")
+            return self._originate_loan_with_quote(person, requested, quote)
+        self._prequoted[person.person_id] = quote
+        try:
+            return originate(person, requested)
+        finally:
+            self._prequoted.pop(person.person_id, None)
+
+    def originate_loans_with_quotes(
+        self, requests: Sequence[tuple["Resident", float, tuple[float, float, float]]],
+    ) -> list[float]:
+        """Originate serial loans while reusing one bank-position snapshot."""
+        banking = cast(Any, self.sim).banking
+        banking.begin_credit_batch()
+        try:
+            originate = getattr(self.sim, "originate_loan_with_quote", None)
+            if originate is None:
+                return [self.originate_loan_with_quote(person, requested, quote)
+                        for person, requested, quote in requests]
+            return [originate(person, requested, quote) for person, requested, quote in requests]
+        finally:
+            banking.end_credit_batch()
+
+    def _originate_loan_with_quote(
+        self, person: "Resident", requested: float, quote: tuple[float, float, float],
+    ) -> float:
+        sim = self.sim
+        room, rate, score = quote
         amount = min(requested, room, sim.credit_room())
         if amount <= EPS:
             return 0.0
@@ -147,6 +215,9 @@ class HouseholdLoanService:
                           "Loan creates deposit and matching debt", step=sim.step_count + 1)
         sim.loans.append(Loan(person.person_id, amount, amount / term,
                               rate, sim.step_count + 1, sim.step_count + 1 + term, risk_score=score))
+        banking = getattr(sim, "banking", None)
+        if banking is not None:
+            banking.record_credit_created(amount)
         sim.flows["Loans originated"] += amount
         return amount
 
