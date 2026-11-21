@@ -1,7 +1,7 @@
 """Static substitution witnesses; checked by mypy, not executed as unit tests.
 
-Imported implementation bodies are outside this incremental type-checking gate.
-Their declared/inferred member types still participate in protocol compatibility.
+Implementation bodies are checked only for explicitly configured source modules.
+Other imported member types still participate in protocol compatibility.
 """
 
 from capital_dynamics.banking import BankingContext
@@ -15,6 +15,7 @@ from capital_dynamics.healthcare import HealthcareContext
 from capital_dynamics.household_credit import HouseholdCreditContext
 from capital_dynamics.households import HouseholdGoodsMarket, HouseholdSpendingContext
 from capital_dynamics.monetary import MonetarySimulation
+from capital_dynamics.reconciliation import FinancialBalances, reconcile_financial_flows
 from capital_dynamics.sovereign import SovereignContext
 from capital_dynamics.technology import InnovationMarket, TechnologyContext
 from test_banking import BankContext
@@ -144,3 +145,9 @@ def firm_observations(firm: Firm) -> tuple[EnergyBuyer, AdoptedTechnology]:
 
 def standalone_composition(host: FirmHost) -> tuple[EnergyContext, BusinessCreditContext]:
     return host, host
+
+
+def production_reconciliation(
+    sim: MonetarySimulation, opening: FinancialBalances, closing: FinancialBalances,
+) -> dict[str, float]:
+    return reconcile_financial_flows(opening, closing, sim.flows, sim.spent)

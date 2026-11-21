@@ -119,14 +119,21 @@ hosts, plus production market, energy, skill, and firm-observation collaborators
 No casts or ignored compatibility errors are used in these witnesses.
 The pinned checker runs in the existing CI matrix.
 
-This is an incremental **interface compatibility** gate, not a claim that all
-implementation bodies are statically checked. `follow_imports = "silent"` loads
-imported member types while leaving diagnostics inside those implementations
-outside this gate. Existing untyped members can still introduce `Any`; runtime
-accounting and seeded regression tests remain necessary. Extend checked source
-coverage deliberately rather than masking errors or claiming full type safety.
-Flow mappings include `None` because missing observations are part of the
-reporting contract, not numeric zero.
+The gate also checks the complete implementation bodies of `bank_policy.py`,
+`bonds.py`, `credit.py`, `ledger.py`, `market_clearing.py`, `reconciliation.py`, and
+`validation.py`. Those modules reject untyped/incomplete definitions, untyped
+calls, unparameterized generics, and inferred `Any` returns.
+
+This remains incremental, not a claim that all implementation bodies are
+statically checked. `follow_imports = "silent"` loads other imported member types
+while leaving diagnostics inside those other implementations outside this gate.
+Existing untyped members can still introduce `Any`; runtime accounting and seeded
+regression tests remain necessary. Extend checked source coverage deliberately
+rather than masking errors or claiming full type safety. Flow mappings include
+`None` because missing observations are part of the reporting contract, not
+numeric zero. Reconciliation accepts that shared mapping, ignores unrelated
+missing observations, and explicitly rejects missing required financial amounts
+without mutating its inputs.
 
 `FirmContext` explicitly declares the market's live mutable price/output/frontier
 state, account access, capital use rights, observations, and credit operations.

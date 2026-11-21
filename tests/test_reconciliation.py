@@ -13,7 +13,7 @@ class ReconciliationTests(unittest.TestCase):
     def setUp(self):
         self.opening = FinancialBalances(100, 50, 20, 30, 4)
         # Use the production schema, but no simulation instance or setup.
-        self.flows = dict.fromkeys((
+        self.flows: dict[str, float | None] = dict.fromkeys((
             "Loan interest paid", "Bank bond interest received", "Business loan interest paid",
             "Loan principal losses", "Bank bond principal losses", "Business principal losses",
             "Money issued", "Loans originated", "Bank bond credit", "Bank distributions",
@@ -90,6 +90,35 @@ class ReconciliationTests(unittest.TestCase):
         del self.flows["Loans originated"]
         with self.assertRaises(KeyError):
             self.reconcile()
+
+    def test_missing_financial_observation_is_rejected_without_mutation(self):
+        self.flows["Loans originated"] = None
+        before = dict(self.flows)
+        with self.assertRaisesRegex(ValueError, "Loans originated"):
+            self.reconcile()
+        self.assertEqual(self.flows, before)
+
+    def test_unrelated_missing_observations_do_not_block_financial_reconciliation(self):
+        self.flows["Observed mortality"] = None
+        self.assertTrue(all(value == 0 for value in self.reconcile().values()))
+
+    def test_unobserved_required_flow_quarantines_the_annual_step(self):
+        sim = MonetarySimulation(MonetaryConfig(pop_size=4), seed=0)
+        demographics = sim.demographics
+
+        def lose_financial_observation():
+            demographics()
+            sim.flows["Money issued"] = None
+
+        with patch.object(sim, "demographics", side_effect=lose_financial_observation):
+            with self.assertRaisesRegex(ValueError, "Money issued"):
+                sim.step()
+        self.assertTrue(sim.failed)
+        self.assertFalse(sim._in_step)
+        self.assertEqual(sim.step_count, 0)
+        self.assertEqual(len(sim.history), 1)
+        with self.assertRaisesRegex(RuntimeError, "failed annual step"):
+            sim.advance()
 
     def test_coordinator_reconciles_after_demographics_before_recording(self):
         sim = MonetarySimulation(MonetaryConfig(pop_size=4), seed=0)
