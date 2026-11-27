@@ -161,6 +161,20 @@ class FirmMarketTests(unittest.TestCase):
         sim.advance(4)
         self.assertEqual(sim.technology_breakthroughs, 0)
 
+    def test_research_team_capability_changes_breakthrough_odds(self):
+        sim = self.economy(research_effectiveness=.4)
+        low, high = sim.market.active
+        for firm in (low, high):
+            firm.last_research = firm.last_sales = 10
+        low.last_research_capability = .5
+        high.last_research_capability = 2
+        # Both face the same draw: it exceeds the low-capability probability
+        # (.2), but not the high-capability probability (.8).
+        sim.market.rng.random = lambda: .5
+        sim.market.innovate()
+        self.assertEqual(sim.flows["Research breakthroughs"], 1)
+        self.assertEqual(sim.technology_breakthroughs, 1)
+
     def test_adoption_closes_only_part_of_the_technology_gap(self):
         sim = self.economy(technology_adoption_rate=.2)
         sim.technology_index = 2

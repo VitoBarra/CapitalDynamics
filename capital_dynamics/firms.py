@@ -37,6 +37,7 @@ class Firm:
     expected_sales: float = 0.0
     last_sales: float = 0.0
     last_research: float = 0.0
+    last_research_capability: float = 1.0
     last_profit: float = 0.0
     distress: int = 0
     active: bool = True
@@ -179,7 +180,8 @@ class FirmMarket:
         sim, cfg = self.sim, self.sim.config
         for firm in self.active:
             intensity = firm.last_research / max(firm.last_sales, cfg.initial_money_per_person, EPS)
-            probability = min(1, cfg.research_effectiveness * intensity)
+            probability = min(1, cfg.research_effectiveness * intensity
+                              * firm.last_research_capability)
             if intensity > 0 and self.rng.random() < probability:
                 gain = self.rng.uniform(cfg.technology_gain_min, cfg.technology_gain_max)
                 sim.technology_index *= 1 + gain
@@ -325,6 +327,16 @@ class FirmMarket:
                 p.income += paid
                 p.income_received += paid
                 f.research += paid
+            # Research capability is an imperfect proxy for the team's human
+            # capital. Schooling has diminishing returns; university completion
+            # adds a modest specialization premium; general skill also matters.
+            if hired:
+                f.last_research_capability = sum(
+                    (0.5 + 0.5 * min(1.0, max(0.0, p.school_years / 12))
+                     + 0.2 * p.university_completed)
+                    * max(1.0, p.skill) ** 0.5
+                    for p in hired
+                ) / len(hired)
         sim.output = sum(f.output for f in active)
         sim.flows["Wages"] = sum(f.payroll + f.research for f in active) + sim.flows["Education salaries"]
         sim.flows["Research spending"] = sum(f.research for f in active)

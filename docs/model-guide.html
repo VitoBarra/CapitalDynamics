@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="A detailed guide to the Capital Dynamics monetary economy model, its components, accounting, and annual interactions.">
+  <title>Capital Dynamics — Model Guide</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --ink: #172b3a; --muted: #536777; --paper: #f5f8fa; --card: #fff;
+      --line: #dce5eb; --blue: #176b87; --teal: #168078; --gold: #a46813;
+      --soft: #eaf3f6; --shadow: 0 12px 34px #1834480d;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.65 system-ui, -apple-system, "Segoe UI", sans-serif; }
+    a { color: var(--blue); }
+    .hero { padding: 4rem max(1.25rem, calc((100% - 1120px)/2)); color: white; background: linear-gradient(125deg,#123a52,#176b87 62%,#168078); }
+    .hero .eyebrow { text-transform: uppercase; letter-spacing: .14em; font-size: .78rem; opacity: .8; font-weight: 700; }
+    h1 { max-width: 850px; margin: .4rem 0 1rem; font-size: clamp(2.4rem,6vw,4.4rem); line-height: 1.04; letter-spacing: -.04em; }
+    .hero p { max-width: 780px; margin: 0; font-size: 1.12rem; opacity: .9; }
+    .layout { width: min(1120px, calc(100% - 2rem)); margin: 2rem auto 5rem; display: grid; grid-template-columns: 235px minmax(0,1fr); gap: 1.5rem; align-items: start; }
+    nav { position: sticky; top: 1rem; padding: 1rem; background: var(--card); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); }
+    nav strong { display:block; margin: 0 0 .55rem; }
+    nav a { display:block; padding: .25rem 0; font-size: .88rem; text-decoration: none; color: var(--muted); }
+    nav a:hover { color: var(--blue); }
+    main { min-width: 0; }
+    section { scroll-margin-top: 1rem; margin-bottom: 1.2rem; padding: clamp(1.2rem,3vw,2rem); background: var(--card); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); }
+    h2 { margin: 0 0 .8rem; font-size: 1.75rem; line-height: 1.2; letter-spacing: -.025em; }
+    h3 { margin: 1.45rem 0 .4rem; font-size: 1.15rem; }
+    p { margin: .55rem 0; }
+    .lead { color: var(--muted); font-size: 1.05rem; }
+    .callout { margin: 1rem 0; padding: .85rem 1rem; border-left: 4px solid var(--teal); background: #edf7f5; border-radius: 0 9px 9px 0; }
+    .caution { border-color: var(--gold); background: #fff7e9; }
+    .grid { display:grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .8rem; margin-top: 1rem; }
+    .tile { padding: 1rem; border: 1px solid var(--line); border-radius: 11px; background: #fcfdfe; }
+    .tile h3 { margin: 0 0 .35rem; }
+    .tile p { color: var(--muted); margin: 0; font-size: .94rem; }
+    table { width: 100%; margin: .9rem 0; border-collapse: collapse; font-size: .94rem; }
+    th, td { padding: .65rem .7rem; border-bottom: 1px solid var(--line); text-align:left; vertical-align:top; }
+    th { background: var(--soft); color: #26485a; }
+    .sequence { counter-reset: annual; list-style:none; padding:0; }
+    .sequence li { counter-increment: annual; position:relative; padding: .2rem 0 1rem 3rem; border-left: 2px solid var(--line); margin-left: 1rem; }
+    .sequence li::before { content: counter(annual); position:absolute; left:-1.05rem; top:0; width:2rem; height:2rem; display:grid; place-items:center; border-radius:50%; color:white; background:var(--blue); font-weight:700; }
+    .sequence li:last-child { border-color:transparent; }
+    code { padding:.12rem .35rem; background:#eff3f5; border-radius:4px; font-size:.92em; overflow-wrap:anywhere; }
+    .flow { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem; margin:1rem 0; }
+    .flow span { padding:.5rem .7rem; border:1px solid var(--line); background:var(--soft); border-radius:8px; font-weight:650; font-size:.9rem; }
+    .flow b { color:var(--teal); }
+    footer { width:min(1120px,calc(100% - 2rem)); margin:-3.5rem auto 2rem; color:var(--muted); font-size:.9rem; }
+    @media (max-width: 800px) { .layout { display:block; } nav { position:static; margin-bottom:1rem; columns:2; } nav strong { column-span:all; } .grid { grid-template-columns:1fr; } }
+    @media (max-width: 480px) { nav { columns:1; } table { display:block; overflow-x:auto; } }
+    @media print { body { background:white; } .layout { display:block; width:100%; } nav { display:none; } section { box-shadow:none; break-inside:avoid; } .hero { padding:2rem; } }
+  </style>
+</head>
+<body>
+  <header class="hero">
+    <div class="eyebrow">Capital Dynamics · Documentation</div>
+    <h1>How the model works</h1>
+    <p>A component-by-component guide to the simulated economy: who holds money and assets, how decisions interact, and how a simulated year transforms the system.</p>
+  </header>
+  <div class="layout">
+    <nav aria-label="Page contents">
+      <strong>On this page</strong>
+      <a href="#overview">Overview</a><a href="#boundaries">Scope and units</a>
+      <a href="#actors">Actors and accounts</a><a href="#components">Model components</a>
+      <a href="#interactions">Interaction map</a><a href="#year">Annual sequence</a>
+      <a href="#accounting">Accounting rules</a><a href="#policies">Policies and scenarios</a>
+      <a href="#outputs">Outputs and use</a><a href="#code">Code map</a>
+    </nav>
+    <main>
+      <section id="overview">
+        <h2>1. Overview</h2>
+        <p class="lead">Capital Dynamics is an experimental, annual-step, stock-flow-consistent monetary economy sandbox. It combines households, competing firms, commercial banking, government, education, healthcare, energy and demographic change in one evolving simulation.</p>
+        <p>The model is designed to explore mechanisms and policy interactions. It is not a forecast, an empirically calibrated euro-area model, or a representation of the ECB or any particular country's institutions. Its rules are explicit and configurable, but many rates and behavioral relationships are illustrative assumptions.</p>
+        <div class="callout"><strong>Central idea:</strong> money flows between accounts, while real goods, productive capital, inventories, labor, skills and energy follow separate constraints. A transfer changes who holds a deposit; it does not by itself create goods or productive capacity.</div>
+      </section>
+
+      <section id="boundaries">
+        <h2>2. Scope, time and units</h2>
+        <ul>
+          <li>Time advances in discrete annual steps. A fixed seed makes the initial scenario and random draws reproducible, subject to the same policy changes and execution.</li>
+          <li>Deposits, taxes, payments, debt, bank reserves and nominal wealth are euros. Real wealth is measured in year-0 euros.</li>
+          <li>Goods, productive capital, labor, skills and primary energy use model-specific physical units. Goods and capital are not euro balances.</li>
+          <li>The goods price index starts at 1, meaning €1 per model goods/capital unit at year zero. Prices and financial calculations retain full precision; display rounding is separate.</li>
+          <li>The model includes one commercial bank, a fiat issuer, no physical cash, no foreign-exchange/external sector, and no interbank market.</li>
+        </ul>
+        <div class="callout caution"><strong>Interpretation:</strong> internally balanced accounts and passing regression tests show consistency for tested cases, not empirical accuracy or causal validity.</div>
+      </section>
+
+      <section id="actors">
+        <h2>3. Actors, assets and accounts</h2>
+        <table>
+          <thead><tr><th>Actor / sector</th><th>Main state</th><th>Economic role and links</th></tr></thead>
+          <tbody>
+            <tr><td>Residents / households</td><td>Deposits, age, skills, wages, real capital, bonds, loans, care choice and income history</td><td>Supply labor; receive wages and transfers; buy goods, invest, borrow, pay taxes and premiums; age, die and inherit.</td></tr>
+            <tr><td>Goods firms</td><td>Separate cash, price, productivity/adoption, output, inventory, employees, research and business debt</td><td>Forecast demand, hire, pay wages and energy, produce, sell goods, invest in research, borrow if enabled, distribute cash or fail.</td></tr>
+            <tr><td>Commercial bank</td><td>Reserves, equity, household/business loans and government bonds</td><td>Creates deposits when it lends or buys bonds; receives interest; absorbs losses; lends and distributes only within modeled prudential constraints.</td></tr>
+            <tr><td>Government / treasury</td><td>Deposit account, tax flows, policy budget, bonds and sovereign obligations</td><td>Collects wealth tax, services debt, borrows or receives configured fiat grants, then funds public allocations.</td></tr>
+            <tr><td>Monetary authority</td><td>Reserve liability and issuer equity</td><td>Issues explicit fiat grants to the treasury when enabled. Issuance creates reserves and a treasury deposit, not goods or capital.</td></tr>
+            <tr><td>Providers</td><td>Separate education, healthcare and primary-energy deposit accounts</td><td>Receive appropriations, premiums or energy bills; pay modeled services, salaries/materials or household resource income.</td></tr>
+            <tr><td>Production holding sector</td><td>Producer deposit account and producer-owned assets</td><td>Supplies producer liquidity, supports firm entry and collateral purchases, and receives selected cash distributions and residuals.</td></tr>
+          </tbody>
+        </table>
+        <p>Illustrative defaults begin with 100 residents holding €1 each, 200 units of real productive capital, €100 in producer deposits and €20 of bank capital. Five firms start with zero deposits; funds for their initial cash are transferred from existing producer money. The price level is 1. Initial values are teaching settings, not observed economic estimates.</p>
+        <p><strong>Household net wealth</strong> is deposits + capital at current goods prices + market-valued bonds − loan principal − accrued unpaid loan interest. Firm equity is not assigned fictitious household shares. Sector balance sheets are reported separately; consolidated sector net worth includes productive capital and inventories.</p>
+      </section>
+
+      <section id="components">
+        <h2>4. Model components</h2>
+        <p>Each component owns a focused set of rules and collaborates through the live simulation state. The coordinator, <code>MonetarySimulation</code>, initializes these services and calls them in a controlled annual order.</p>
+        <div class="grid">
+          <article class="tile"><h3>Households &amp; residents</h3><p>Represent the population and household goods demand, consumption and private investment. Personal spending is rationed proportionally when supply is insufficient. Residents can work, study, receive transfers, hold assets and debt, and make healthcare choices.</p></article>
+          <article class="tile"><h3>Firms &amp; goods market</h3><p>Firms set forecasts, wages, prices and production plans; recruit workers; purchase energy; produce against labor, leased capital, cash and energy limits; and sell goods. Inventories buffer demand changes. Entry, business credit, failure and resolution alter the active firm set.</p></article>
+          <article class="tile"><h3>Technology &amp; research</h3><p>An economy-wide productivity frontier grows gradually and can receive seeded breakthroughs. Firms pay for research services, may discover innovations, and approach the frontier over time. Skills and familiarity influence effective worker productivity.</p></article>
+          <article class="tile"><h3>Employment &amp; education</h3><p>Education funds teachers, schooling, university and adult training. Capacity, provider cash, materials and study quality determine progress. Employment and learning feed back into skills, wages and future hiring; qualifications do not guarantee a job.</p></article>
+          <article class="tile"><h3>Energy system</h3><p>Provides an exogenous physical energy flow. Firms reserve supply pro rata for planned production and pay for actual energy used. Scarcity quotes, rationing and seeded or queued disruptions affect production costs and feasible output.</p></article>
+          <article class="tile"><h3>Banking &amp; household credit</h3><p>Underwrites investment loans using verified repayment income as well as collateral. Lending is limited by affordability, capital, reserves, money caps and borrower status. Fixed-rate contracts are serviced, resolved against available cash/collateral, or written down.</p></article>
+          <article class="tile"><h3>Business credit</h3><p>Optional working-capital lending uses past firm sales and positive cash profit, plus shared bank constraints. Business loans are serviced; defaulting or persistently cash-distressed firms may be resolved without an automatic bailout.</p></article>
+          <article class="tile"><h3>Fiscal policy &amp; sovereign debt</h3><p>Fiscal rules collect wealth tax and allocate the post-debt-service treasury budget. Sovereign rules issue and value bonds, attempt refinancing, carry shortfalls, compute illustrative spreads, and support an explicitly queued default intervention.</p></article>
+          <article class="tile"><h3>Healthcare</h3><p>Public budget funding and private premiums support an abstract service sector. Residents may receive public or private protection; funding and choices affect modeled mortality risk. There is no medical staffing, queue or capacity market.</p></article>
+          <article class="tile"><h3>Demography</h3><p>Applies stochastic deaths to current residents, settles estates and debt, ages survivors and processes births. Children, starting deposits and capital follow model rules. Age composition changes labor supply, tax base, pensions and future demand.</p></article>
+          <article class="tile"><h3>Ledger &amp; reconciliation</h3><p>Deposit transfers, credits, debits and non-cash events are recorded with counterparties and purposes. Annual checks reconcile broad/base money, government money/debt, bank valuation and physical stocks.</p></article>
+          <article class="tile"><h3>Configuration &amp; reporting</h3><p>Validated immutable settings define initial conditions and policy parameters. History snapshots, resident/firm tables, balance sheets and exports expose outcomes; dashboard controls are presentation and orchestration, not separate economic agents.</p></article>
+        </div>
+      </section>
+
+      <section id="interactions">
+        <h2>5. How components interact</h2>
+        <div class="flow" aria-label="Core goods and income feedback loop"><span>Household &amp; public budgets</span><b>→</b><span>Goods demand</span><b>→</b><span>Firm sales &amp; cash</span><b>→</b><span>Jobs, wages &amp; production</span><b>→</b><span>Household income</span><b>↺</b></div>
+        <ul>
+          <li><strong>Demand ↔ production:</strong> planned household consumption, investment, public purchases and education materials create demand. Firms adjust forecasts and inventory targets; their hiring and output are constrained by labor, productive capital, energy and finance. Unsold goods remain inventory or spoil.</li>
+          <li><strong>Work ↔ skills ↔ firms:</strong> education and completed work can raise skill and technology familiarity after production. Skills affect hiring rank, wages and effective productivity in later years. Firms' technology adoption and innovation similarly affect later output and wage offers.</li>
+          <li><strong>Credit ↔ spending ↔ deposits:</strong> a bank loan creates a borrower deposit and a matching bank asset/liability. Borrowers can use eligible credit for investment; repayment destroys deposits, and paid interest becomes bank income. Defaults reduce recoverable assets and can constrain future lending.</li>
+          <li><strong>Government ↔ households and firms:</strong> taxes move deposits to the treasury; UBI, pensions, healthcare, education and investment move treasury funds to recipients/providers/sellers. Bond purchases fund treasury deposits; bank purchases create deposits. Fiat grants create treasury deposits and reserves. These are distinct funding sources.</li>
+          <li><strong>Energy ↔ firm costs:</strong> production needs paid energy. Scarcity or a shock can restrict feasible production and raise unit costs, affecting prices, profits, credit affordability and research cash. Energy payments remain domestic deposits; configured resource income can return to households.</li>
+          <li><strong>Demography ↔ all sectors:</strong> births and deaths change workers, consumers, beneficiaries, asset ownership and estates. Death settlement can recover debt from liquid assets and discounted collateral before inheritance; residual claims may be written off.</li>
+          <li><strong>Prices ↔ nominal/real outcomes:</strong> individual firms adjust quotes based on demand and unit costs. A capacity-weighted price index affects nominal valuations and real-wealth measures. Higher prices do not mechanically imply more money or productive capacity.</li>
+        </ul>
+      </section>
+
+      <section id="year">
+        <h2>6. One simulated year, in order</h2>
+        <p>The order matters: later components observe earlier payments, hiring and production. Annual cohorts and reporting values are captured at specified points rather than recomputed from year-end survivors.</p>
+        <ol class="sequence">
+          <li><strong>Open the year.</strong> Capture opening money and government debt, reset annual flows, apply queued sovereign/energy events, and use the current goods price as the trading price for the year.</li>
+          <li><strong>Advance technology and depreciate capital.</strong> The frontier grows and may receive a breakthrough. Resident, public and producer productive capital depreciates.</li>
+          <li><strong>Prepare education and production.</strong> Education enrolls and pays funded teachers before firm recruitment. Firms spoil old inventories, arrange replacement entry, forecast sales, set wages and planned output, reserve energy and recruit within funding and capacity constraints.</li>
+          <li><strong>Produce goods.</strong> Firms produce subject to labor, leased productive capital, adopted productivity and energy quotas. Wages, energy bills and funded research services are paid.</li>
+          <li><strong>Service household loans and collect taxes.</strong> Household interest is due before scheduled principal. Net wealth taxes are collected subject to available liquid money; unpaid tax is recorded but is not carried as tax arrears.</li>
+          <li><strong>Fund government obligations.</strong> Apply any fiat grant, pay mandatory bond coupons and matured principal as possible, attempt refinancing and policy borrowing subject to investor demand, bank constraints, exclusions and debt ceiling. Unpaid obligations carry forward.</li>
+          <li><strong>Set and spend the policy budget.</strong> Freeze the remaining treasury budget after mandatory debt service. Allocate it among UBI, pensions, healthcare, public investment and education according to configured shares; unused allocations remain in treasury.</li>
+          <li><strong>Invest and consume.</strong> Government buys investment goods, households may request private investment/credit, and households buy consumption goods. Goods are rationed where necessary. Education then buys available materials and advances study/training.</li>
+          <li><strong>Close firms and distribute income.</strong> Service business loans, resolve failed firms, update prices and the aggregate price index, distribute eligible firm/energy/healthcare income, and distribute bank dividends within prudential constraints.</li>
+          <li><strong>Update health and measure outcomes.</strong> Update healthcare quality and private care choices. Record living standards for the pre-demographic cohort using the trading price and income received during the year.</li>
+          <li><strong>Advance demography and reconcile.</strong> Draw deaths, settle estates, age survivors and process births. Reconcile money, government and physical stock flows, increment the year, and record a history snapshot.</li>
+        </ol>
+        <p>Investment, education, provider income, inheritance and some new deposits influence activity in subsequent years according to this sequence. For example, newly appropriated education funds generally expand teaching from the next year because teacher staffing occurs earlier in the current year.</p>
+      </section>
+
+      <section id="accounting">
+        <h2>7. Accounting and constraints</h2>
+        <h3>Money and finance</h3>
+        <ul>
+          <li><strong>Base money</strong> is bank reserves. <strong>Broad money</strong> is all non-bank deposits, including treasury and provider accounts; it is a model convention, not a national-statistics M1/M2 definition.</li>
+          <li>Ordinary transfers change account ownership and conserve deposits. Bank lending and bank bond purchases create deposits; fiat grants create both treasury deposits and reserves. Loan principal repayment destroys deposits. Interest payments transfer deposits to the bank.</li>
+          <li>A base-money cap constrains monetary issuance; it does not by itself stop bank deposit creation. A broad-money cap also constrains modeled bank credit and distributions. Existing balances are never clipped to force compliance.</li>
+          <li>Borrowing requires observed repayment income and collateral. The borrower score is a transparent risk-pricing heuristic, not a probability of default. Unpaid household interest cannot fund lending or bank distributions; prudential equity excludes specified uncollected interest and unrealized bond gains while recognizing losses.</li>
+        </ul>
+        <h3>Goods, capital and prices</h3>
+        <p>Public and private investment spending buys goods that become real capital subject to configurable efficiency and failure risk. A failed investment reduces newly created capital, not the money already spent or existing wealth. Consumption destroys goods, not deposits. Firms operate household/public/holding capital through leases; capital is not duplicated on firm balance sheets.</p>
+        <div class="callout"><strong>Goods identity:</strong> opening inventories + production = consumption + investment + education goods + closing inventories + spoilage + failure scrapping.</div>
+        <div class="callout"><strong>Capital identity:</strong> closing productive capital = depreciated opening capital + public capital formation + private capital formation.</div>
+        <p>Firm purchase baskets are price-weighted and stockouts redirect spending to available firms. Public investment precedes private investment, then consumption. Aggregate inflation is a chained, fixed-opening-capacity-weighted index of firm price relatives. There is no central-bank inflation target or guaranteed positive inflation.</p>
+        <h3>Government budget</h3>
+        <p>Default discretionary budget shares are UBI 25%, pensions 20%, healthcare 25%, public investment 15% and education 10%, leaving 5% unallocated. The denominator is treasury money after mandatory debt service. Shares are edited together and may total at most 100%; unused amounts do not spill into other policies.</p>
+        <h3>Demographic and welfare measures</h3>
+        <p>Age-specific mortality includes modeled baseline/aging hazards and care protection. Mortality observations compare unfunded, public-care, expected and actual outcomes over a consistent pre-death cohort. Personal disposable income counts cash wages and transfers/distributions/coupons less tax and household interest actually paid; loans, asset sales, inheritance, capital gains and principal repayments are not income.</p>
+      </section>
+
+      <section id="policies">
+        <h2>8. Scenarios and interventions</h2>
+        <p>The dashboard offers six reproducible comparison presets: no credit/printing, government bonds, individual credit, fixed broad-money ceiling, expandable credit, and monetary financing. A custom scenario can set initial population, deposits, capacity, producer money, bank capital and firm characteristics.</p>
+        <p>Policy edits apply prospectively from the next simulated year. They preserve current residents, contracts, history and random sequence; existing loan and bond terms remain unchanged. Initial conditions such as population size or opening balances require a new scenario. Policy changes are retained in intervention history.</p>
+        <p>Explicit queued events include sovereign default and energy supply shocks. A queued event can be cancelled before the next year. A sovereign default writes off specified government bond obligations; it is a scenario action, not a forecast. If an annual update raises an error, the simulation is quarantined rather than silently resumed from partially advanced state; reset the scenario before continuing.</p>
+      </section>
+
+      <section id="outputs">
+        <h2>9. What the model reports—and what it does not</h2>
+        <p>The dashboard and exports report household wealth and income, inequality, employment, production, inventories, prices, technology, skills, education, energy, government budgets/debt, healthcare choices/mortality, banking/credit, population and reconciliation errors. CSV and JSON downloads include resident, firm, account, contract and scenario information, subject to the configured history retention limits.</p>
+        <p>Useful measures have deliberate boundaries. The low-income statistic is a personal-income proxy, not household-equivalised Eurostat poverty. Pension replacement compares age bands, not an individual's prior wage. Employment is modeled goods/education employment, not survey unemployment. The healthcare sector has no staffing or queues. Energy units are illustrative, and supply is not a power-system model.</p>
+        <div class="callout caution"><strong>Not a forecast:</strong> inflation, consumption, credit demand, mortality-care effects, wages and firm behavior are illustrative. Official reference data documented in <a href="calibration.md">calibration.md</a> are contextual sources, not automatically fitted defaults. Predictive use would require coherent data calibration, sensitivity analysis and out-of-sample validation.</div>
+      </section>
+
+      <section id="code">
+        <h2>10. Where the implementation lives</h2>
+        <table>
+          <thead><tr><th>File</th><th>Responsibility</th></tr></thead>
+          <tbody>
+            <tr><td><code>capital_dynamics/monetary.py</code></td><td>Coordinator, live economy state, transfer/credit APIs, initialization, annual step order and comparison presets.</td></tr>
+            <tr><td><code>capital_dynamics/config.py</code></td><td>Immutable <code>MonetaryConfig</code> settings and validation.</td></tr>
+            <tr><td><code>capital_dynamics/ledger.py</code>, <code>accounts.py</code>, <code>reconciliation.py</code></td><td>Deposit accounts, transaction recording and financial flow reconciliation.</td></tr>
+            <tr><td><code>capital_dynamics/households.py</code>, <code>residents.py</code>, <code>demography.py</code></td><td>Resident state, household spending and life-cycle transitions.</td></tr>
+            <tr><td><code>capital_dynamics/firms.py</code>, <code>technology.py</code>, <code>energy.py</code></td><td>Production market, innovation/adoption, and physical energy allocation.</td></tr>
+            <tr><td><code>capital_dynamics/education.py</code>, <code>healthcare.py</code></td><td>Human-capital formation and care/mortality rules.</td></tr>
+            <tr><td><code>capital_dynamics/banking.py</code>, <code>household_credit.py</code>, <code>business_credit.py</code>, <code>credit.py</code></td><td>Bank constraints, underwriting, loan origination, servicing and resolution.</td></tr>
+            <tr><td><code>capital_dynamics/fiscal.py</code>, <code>sovereign.py</code>, <code>budget.py</code></td><td>Taxes, policy allocations, government borrowing and bond servicing.</td></tr>
+            <tr><td><code>capital_dynamics/reporting.py</code>, <code>exports.py</code>, <code>monetary_ui.py</code></td><td>Observations, downloadable data and dashboard presentation.</td></tr>
+          </tbody>
+        </table>
+        <p>For the detailed rule reference, see <a href="monetary-model.md">Monetary model accounting and assumptions</a>. For dated data sources and calibration limits, see <a href="calibration.md">Official data research and calibration plan</a>. To run regression tests, use <code>python -m unittest discover -s tests -v</code>.</p>
+      </section>
+    </main>
+  </div>
+  <footer>Capital Dynamics model guide · Documentation describes implemented rules and assumptions; consult the source for the current authoritative behavior.</footer>
+</body>
+</html>
